@@ -201,6 +201,7 @@ services:
     volumes:
       - ./load-test.js:/load-test.js:ro
       - ./k6:/k6:ro
+      - ./tests/modules.json:/modules.json:ro
       - ./cicd-repo/tests/k6/coverage.js:/coverage.js:ro
       - openapi-spec:/spec:ro
       - ${JWT_TOKENS_FILE:?JWT_TOKENS_FILE must be set, run ./performance_test.sh}:/tokens.json:ro
@@ -208,6 +209,8 @@ services:
     environment:
       - BASE_URL=http://mairie360:3000
       - OPENAPI_SPEC=/spec/openapi.json
+      # Which module owns which paths: narrows the contract to the module that runs.
+      - MODULES_FILE=/modules.json
       # Where the Core handlers read the links the API e-mails.
       - FAKE_RESEND_URL=http://fake-resend:8080
       # Load profile of load-test.js: `ci` (default, sized for the CI runner) or `stress` (MAIR-474).

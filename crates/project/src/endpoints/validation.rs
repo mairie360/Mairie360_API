@@ -438,6 +438,12 @@ mod tests {
     fn mair_1233_a_refused_body_does_not_quote_the_value_received() {
         let text = body_error_of(serde_json::json!({ "name": ["gdpr.marker@example.com"] }));
         assert!(text.starts_with("Invalid `name`: "), "{text}");
+        assert!(!text.contains("gdpr.marker"), "{text}");
+        let text = body_error_of(
+            serde_json::json!({ "name": "gdpr.marker@example.com", "deadline": "gdpr.marker" }),
+        );
+        assert!(text.starts_with("Invalid `deadline`: "), "{text}");
+        assert!(!text.contains("gdpr.marker"), "{text}");
         let text = body_error_of(serde_json::json!({ "name": "a", "deadline": 12 }));
         assert!(
             text.starts_with("Invalid `deadline`: invalid type: integer, expected"),

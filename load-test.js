@@ -119,29 +119,46 @@ function specSubset(spec, keep) {
 
 const spec = loadSpec();
 
-/**
- * Operations of the modules that run. With `K6_MODULE` the spec is narrowed to them (the other
- * modules are covered by their own run); without it nothing is narrowed, so an operation without
- * a handler still aborts the run.
- */
-const HANDLED = new Set(
-  [].concat(
-    ...Object.keys(MODULES).map((name) =>
-      [].concat(
-        Object.keys(MODULES[name].readHandlers || {}),
-        Object.keys(MODULES[name].writeHandlers || {}),
-        Object.keys(MODULES[name].streamHandlers || {}),
-        ...(MODULES[name].coverageSets || []).map((set) => Object.keys(set.handlers)),
-      ),
-    ),
-  ),
-);
-const runs = (method, path) => !ONLY || HANDLED.has(`${method.toUpperCase()} ${path}`);
+/** Module name to path prefixes: the same map the ZAP scan narrows the contract with. */
+const OWNERSHIP = JSON.parse(open(__ENV.MODULES_FILE || './tests/modules.json'));
 
-/** The coverage of `handlers` over the operations `keep` accepts, `null` when there is none to run. */
+/** The module whose longest prefix matches `path` on a segment boundary, or `null`. */
+function ownerOf(path) {
+  let best = null;
+  let bestLength = -1;
+  for (const name of Object.keys(OWNERSHIP)) {
+    for (const prefix of OWNERSHIP[name]) {
+      const matches = path === prefix || path.startsWith(`${prefix.replace(/\/$/, '')}/`);
+      if (matches && prefix.length > bestLength) {
+        best = name;
+        bestLength = prefix.length;
+      }
+    }
+  }
+  return best;
+}
+
+const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
+
+/**
+ * Operations of the modules that run. With `K6_MODULE` the spec is narrowed to the paths that
+ * module owns (the other modules are covered by their own run), whether or not it handles them:
+ * an operation without a handler still aborts the run.
+ */
+const runs = (method, path) => HTTP_METHODS.includes(method) && (!ONLY || ownerOf(path) === ONLY);
+
+/**
+ * The coverage of `handlers` over the operations `keep` accepts, `null` when the contract has
+ * none. Operations without a handler make `createCoverage` abort, an empty handler map included.
+ */
 function coverageOf(handlers, keep) {
-  if (Object.keys(handlers).length === 0) return null;
-  return createCoverage(handlers, { spec: specSubset(spec, (method, path) => runs(method, path) && keep(method, path)) });
+  const subset = specSubset(spec, (method, path) => runs(method, path) && keep(method, path));
+  if (Object.keys(subset.paths).length === 0) {
+    const unused = Object.keys(handlers);
+    if (unused.length > 0) throw new Error(`Handlers of no operation of the contract: ${unused.join(', ')}`);
+    return null;
+  }
+  return createCoverage(handlers, { spec: subset });
 }
 
 const reads = coverageOf(
