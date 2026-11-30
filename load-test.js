@@ -29,14 +29,6 @@ const TOKEN = __ENV.JWT;
 if (!TOKEN) throw new Error('JWT is not set: run ./performance_test.sh, which signs it');
 const ADMIN = { Authorization: `Bearer ${TOKEN}` };
 
-// EdDSA tokens of the seeded non-admin callers ({ "<user id>": "<jwt>" }), signed by
-// performance_test.sh: k6 cannot sign Ed25519 itself.
-const CALLER_TOKENS = JSON.parse(open(__ENV.JWT_TOKENS_FILE || '/tokens.json'));
-
-// Plain `User` accounts seeded by init-test.sql.
-const MEMBER_ID = 2;
-const OTHER_MEMBER_ID = 3;
-
 // p(95) latency budget of each family of operations, in ms (reference machine).
 const READ_BUDGET_MS = 200;
 const WRITE_BUDGET_MS = 500;
