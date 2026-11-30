@@ -15,12 +15,12 @@ use mairie360_api::endpoints::health::wait_for_postgres;
 use mairie360_api::endpoints::swagger::{api_docs_enabled, ApiDoc, API_DOCS_ENABLED};
 use mairie360_api::endpoints::{config_with, health};
 use mairie360_api::modules::{Connection, ModuleStates};
-use mairie360_api::request_log::request_logger;
+use mairie360_api::request_log::{request_logger, ValueFreeRootSpanBuilder};
 
 use mairie360_api::rate_limit::{route_rate_limit, RouteLimiter};
 use mairie360_api_lib::env_manager::{get_critical_env_var, get_env_var};
 use mairie360_api_lib::logging::telemetry::{init_telemetry, TracingLogger};
-use mairie360_api_lib::request_log::{hide_query, restore_query, RedactedRootSpanBuilder};
+use mairie360_api_lib::request_log::{hide_query, restore_query};
 use mairie360_api_lib::security::JwtMiddleware;
 use mairie360_api_lib::state::AppState;
 
@@ -98,7 +98,7 @@ async fn main() -> std::io::Result<()> {
             // back to the handlers: the WebSocket route of the Message module is opened with
             // values in its query string.
             .wrap(from_fn(restore_query))
-            .wrap(TracingLogger::<RedactedRootSpanBuilder>::new())
+            .wrap(TracingLogger::<ValueFreeRootSpanBuilder>::new())
             .wrap(from_fn(hide_query))
             // nosniff, and text/plain on the plain-text answers (MAIR-262).
             .wrap(mairie360_api::endpoints::headers::default_headers())

@@ -3070,6 +3070,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "tracing-actix-web",
  "tracing-subscriber",
  "url",
  "utoipa",
