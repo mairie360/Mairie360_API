@@ -7,7 +7,7 @@ use mairie360_api_lib::database::db_interface::{ApiRequestDto, Database, QueryPa
 use mairie360_api_lib::test_setup::queries_setup::{get_shared_db, get_shared_db_as};
 
 /// Postgres role Calendar connects with in every deployment (Database `api_roles.sql`).
-pub const CALENDAR_DB_ROLE: &str = "calendar_api";
+pub const CALENDAR_DB_ROLE: &str = "mairie360_api";
 
 /// URL of the shared test database as [`CALENDAR_DB_ROLE`] (MAIR-556): the application code
 /// under test (`AppState`, query views) goes through it, so a query the role is not granted

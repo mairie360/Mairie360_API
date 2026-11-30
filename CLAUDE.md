@@ -25,16 +25,15 @@ global search and each module's search sits under its domain, `/api/v1/admin/use
 the chat routes Message mounted on the bare `/api/v1/` get their own segment. `/health`, `/ready`,
 Swagger UI and `/api-docs/openapi.json` exist once, for the whole API.
 
-Each module keeps the Postgres role of its former API (Database's `api_roles.sql`) and gets an
-`AppState` of its own, i.e. its own connection pool: `src/modules.rs::ModuleStates` builds them at
-startup from `<MODULE>_DB_USER` / `<MODULE>_DB_PASSWORD` (`PROJECT_DB_USER`, ...; host, port and
-database name are the shared `DB_*`), and the module's `endpoints::mount(cfg, Some(&state))` binds
-every scope of the module to it. The server's own state (`DB_USER` / `DB_PASSWORD`, `core_api`)
-serves what sits in front of the modules: the JWT gate, the rate limiter and the probes. A query
-outside the grants of a module fails with `permission denied` whatever the other modules may do
-(`tests/mair_1233_modules_test.rs`); the compose stacks pass one `-D<role>_password` per role to
-Liquibase. `/ready` checks the pool of every module and names the one that does not answer
-(`not ready: postgres (project)`).
+The whole API connects to Postgres as one role, `mairie360_api` (Database's `api_roles.sql`), with
+one connection pool (`DB_USER` / `DB_PASSWORD`): `src/modules.rs::ModuleStates::from_state` hands the
+state of the server to every module, and the module's `endpoints::mount(cfg, Some(&state))` binds its
+scopes to it. The role holds what the routes of the modules use and nothing else: the logs, the
+audit trail and the tables of the compliance service stay out of reach, and the role of the
+authentication API (`auth_api`) is refused every business table
+(`tests/mair_1233_modules_test.rs`, `db_role` tests of each crate). A new query needs its grant on
+`mairie360_api` in Database's `api_grants.sql`; the compose stacks pass `-Dmairie360_api_password`
+to Liquibase. `/ready` checks that pool and Redis.
 
 Taking over a module: copy the API's `src/` (without `main.rs`) and `tests/` (without the
 repo-level guards and `postman/`) into `crates/<module>`, keep its crate name (`project_api`), turn
@@ -46,23 +45,22 @@ under one folder of `tests/postman/collection.json`, its k6 handlers into `load-
 seeds into `init-test.sql` / `init-perf.sql`. `swagger.rs::merge_module` panics when two modules
 document the same path or two different schemas under one name: rename, never ignore.
 
-Modules taken over so far: **Project** (`crates/project`, role `project_api`; its search moved from
-`/api/v1/search` to `/api/v1/projects/search`) and **Calendar** (`crates/calendar`, role
-`calendar_api`; its search moved to `/api/v1/calendar/search`, and `/calendar` is now a scope
+Modules taken over so far: **Project** (`crates/project`; its search moved from
+`/api/v1/search` to `/api/v1/projects/search`) and **Calendar** (`crates/calendar`; its search moved to `/api/v1/calendar/search`, and `/calendar` is now a scope
 holding the calendar view and that search).
 
-**Message** (`crates/message`, role `message_api`): every route it mounted on the bare `/api/v1/`
+**Message** (`crates/message`): every route it mounted on the bare `/api/v1/`
 now sits under `/api/v1/chats/` (`/chats/`, `/chats/{chat_id}/…`, `/chats/direct/`, `/chats/unread/`,
 `/chats/search`, `/chats/ws`). Its realtime side (the WebSocket connections of the instance, the
 Redis relay between instances and the event listener) is started once by
-`message_api::MessageModule::start`, called from `ModuleStates::from_env`; its scope carries both
+`message_api::MessageModule::start`, called from `ModuleStates::from_state`; its scope carries both
 the module's state and that realtime state. Because the WebSocket route is opened with values in
 its query string, `main.rs` hides the query string from the request span (`hide_query` /
 `restore_query`, `RedactedRootSpanBuilder`). `tests/websocket/journey.mjs` runs after newman in
 the integration stack (`ws-journey`, profile `journey`), and `tests/mair_661_websocket_stacks.rs`
 keeps the stacks covering the socket.
 
-**ELearning** (`crates/elearning`, role `elearning_api`): `/api/v1/formations/**` is unchanged, its
+**ELearning** (`crates/elearning`): `/api/v1/formations/**` is unchanged, its
 search is `/api/v1/formations/search`, and its administration routes left `/api/v1/admin/` to Core:
 they are `/api/v1/admin/elearning/{formations,stats,users}/…`, a scope mounted before Core's
 `/admin`. `elearning_api::ElearningModule` holds the module's state and its file storage
@@ -72,11 +70,10 @@ credentials). Its `AdminMiddleware` reads the state of the application, so
 `tests/routing_test.rs` gives one. A k6 module may export `readBudgets` for the reads that need a
 budget of their own.
 
-**Core** (`crates/core`, role `core_api`): users, sessions and authentication, roles, groups,
+**Core** (`crates/core`): users, sessions and authentication, roles, groups,
 resource access and their administration, taken over whole (what belongs to the dedicated auth API
 leaves later). Its routes keep their paths (`/auth`, `/sessions`, `/user`, `/groups`, `/roles`,
-`/ressources`, `/admin`); its search is `/api/v1/user/search`. It runs on the state of the server
-(same Postgres role, no second pool): `core_api::CoreModule::start` only reads its configuration
+`/ressources`, `/admin`); its search is `/api/v1/user/search`. `core_api::CoreModule::start` only reads its configuration
 (e-mails through Resend, `RATE_LIMIT_ENABLED`, `TOTP_ENCRYPTION_KEY`, `WEBAUTHN_RP_ID` /
 `WEBAUTHN_RP_ORIGIN`), starts the sweep of the session alerts and registers its own types in the
 application. `POST /api/v1/sessions/refresh` needs no JWT and is configured before the `/api`

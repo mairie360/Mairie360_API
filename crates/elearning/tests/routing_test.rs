@@ -14,7 +14,7 @@ use utoipa::OpenApi;
 // absent, its failures are silent); a request without JWT never reaches SQL anyway.
 #[actix_web::test]
 async fn every_published_operation_is_routed() {
-    let pg_url = get_shared_db_as("elearning_api").await;
+    let pg_url = get_shared_db_as("mairie360_api").await;
     let state = AppState::new("redis://127.0.0.1:1".to_string(), pg_url).await;
     let app = test::init_service(
         App::new()

@@ -1,4 +1,4 @@
-//! The code under test connects as `project_api`, never as the superuser (MAIR-556): a superuser
+//! The code under test connects as `mairie360_api`, never as the superuser (MAIR-556): a superuser
 //! ignores the grants of Database's `api_grants.sql`, so a query Project_API may not run in
 //! staging would pass here.
 
@@ -11,7 +11,7 @@ use crate::common::{get_smart_db, PROJECT_DB_ROLE};
 use crate::endpoints::TestContext;
 
 /// Asserts that `db` is connected as [`PROJECT_DB_ROLE`], without superuser rights.
-async fn assert_runs_as_project_api(db: &SmartDatabase) {
+async fn assert_runs_as_mairie360_api(db: &SmartDatabase) {
     let role: serde_json::Value = db
         .fetch_one(&fixture(
             "SELECT jsonb_build_object('user', current_user, 'superuser', rolsuper) \
@@ -28,25 +28,27 @@ async fn assert_runs_as_project_api(db: &SmartDatabase) {
 }
 
 #[tokio::test]
-async fn the_query_views_under_test_run_as_project_api() {
-    assert_runs_as_project_api(&get_smart_db().await).await;
+async fn the_query_views_under_test_run_as_mairie360_api() {
+    assert_runs_as_mairie360_api(&get_smart_db().await).await;
 }
 
 #[actix_web::test]
-async fn the_app_state_under_test_runs_as_project_api() {
+async fn the_app_state_under_test_runs_as_mairie360_api() {
     let ctx = TestContext::new().await;
 
-    assert_runs_as_project_api(ctx.db()).await;
+    assert_runs_as_mairie360_api(ctx.db()).await;
 }
 
 #[tokio::test]
-async fn project_api_is_held_to_its_grants() {
-    // Sessions belong to Core: the grants refuse them to project_api, as in staging.
+async fn mairie360_api_is_held_to_its_grants() {
+    // The journal of the compliance service is not the business API's: the grants refuse it, as in staging.
     let error = get_smart_db()
         .await
-        .execute(fixture("SELECT 1 FROM sessions LIMIT 1".to_string()))
+        .execute(fixture(
+            "SELECT 1 FROM compliance_journal LIMIT 1".to_string(),
+        ))
         .await
-        .expect_err("project_api must not read sessions");
+        .expect_err("mairie360_api must not read the compliance journal");
 
     let ApiLibError::Database(DbError::Sqlx(ref inner)) = error else {
         panic!("expected a Postgres error, got {error}");
