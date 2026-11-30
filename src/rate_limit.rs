@@ -28,6 +28,7 @@ use governor::clock::{Clock, DefaultClock};
 use governor::{DefaultKeyedRateLimiter, Quota};
 use mairie360_api_lib::env_manager::get_env_var;
 use mairie360_api_lib::security::{AuthenticatedUser, RateLimitConfig};
+use percent_encoding::percent_decode_str;
 
 /// A budget of its own for one route, instead of the default one.
 #[derive(Debug, Clone, Copy)]
@@ -60,6 +61,10 @@ enum Caller {
 
 /// The route of a request: its method and its path, each id replaced by `{}` (a segment made of
 /// digits, or a UUID). Two requests on the same resource type share a route, whatever the row.
+///
+/// Each segment is percent-decoded first, like the router does before matching: `%33` is the id
+/// `3` and `%70rojects` is `projects`, so an encoded spelling of a path gets the budget of the
+/// route it reaches, not a fresh one.
 #[must_use]
 pub fn route_of(method: &str, path: &str) -> String {
     let mut route = String::with_capacity(method.len() + 1 + path.len());
@@ -69,7 +74,8 @@ pub fn route_of(method: &str, path: &str) -> String {
         if index > 0 {
             route.push('/');
         }
-        route.push_str(if is_id(segment) { "{}" } else { segment });
+        let segment = percent_decode_str(segment).decode_utf8_lossy();
+        route.push_str(if is_id(&segment) { "{}" } else { &segment });
     }
     route
 }
@@ -279,6 +285,15 @@ mod tests {
                 "/api/v1/sessions/2f9a1c74-5b3e-4d21-9c8a-7e6f0b1d4a35"
             ),
             "DELETE /api/v1/sessions/{}"
+        );
+        // An encoded spelling of a path is the route it reaches, not a new one.
+        assert_eq!(
+            route_of("GET", "/api/v1/projects/%33/tasks/%38%37/"),
+            "GET /api/v1/projects/{}/tasks/{}/"
+        );
+        assert_eq!(
+            route_of("GET", "/api/v1/%70rojects/12/"),
+            route_of("GET", "/api/v1/projects/12/")
         );
         // Words stay: they name the route.
         assert_eq!(route_of("GET", "/api/v1/user/me/"), "GET /api/v1/user/me/");

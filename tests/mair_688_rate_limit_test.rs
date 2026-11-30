@@ -116,6 +116,15 @@ async fn mair_688_each_user_has_their_own_budget_and_a_429_carries_retry_after()
         test::call_service(&app, get_other(3)).await.status(),
         StatusCode::TOO_MANY_REQUESTS
     );
+    // An encoded id reaches the same route: it does not get a fresh budget.
+    let encoded = test::TestRequest::get()
+        .uri("/api/v1/other/%34/")
+        .insert_header(("Authorization", format!("Bearer {}", core_token(admin))))
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, encoded).await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
 }
 
 #[actix_web::test]
