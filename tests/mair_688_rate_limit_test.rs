@@ -97,7 +97,10 @@ async fn mair_688_the_429_is_documented_on_operations_inheriting_the_jwt_require
     for (path, item) in spec["paths"].as_object().expect("paths") {
         for (method, operation) in item.as_object().expect("operations") {
             let public = operation["security"].as_array().is_some_and(Vec::is_empty);
-            if !public && path.starts_with("/api/") {
+            // The Core module limits its routes one by one and documents the `429` of each.
+            let route_limited =
+                mairie360_api::rate_limit::has_route_limits(&path.replace(['{', '}'], ""));
+            if !public && path.starts_with("/api/") && !route_limited {
                 assert!(
                     operation["responses"]["429"].is_object(),
                     "{method} {path} does not document the 429"

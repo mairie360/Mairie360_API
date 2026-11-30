@@ -33,6 +33,8 @@ async fn admin_token() -> String {
 
 /// A list of each module, read as the seeded Admin.
 const PROJECTS: &str = "/api/v1/projects/";
+/// Core runs on the state of the server.
+const GROUPS: &str = "/api/v1/groups/";
 const FORMATIONS: &str = "/api/v1/formations/";
 const CHATS: &str = "/api/v1/chats/";
 const CALENDAR: &str = "/api/v1/calendar?start=2026-01-01T00:00:00Z&end=2026-01-31T00:00:00Z";
@@ -98,6 +100,7 @@ async fn mair_1233_a_module_runs_its_queries_as_its_own_role() {
     assert_eq!(get(PROJECTS, Some(own_roles().await)).await, StatusCode::OK);
     assert_eq!(get(CALENDAR, Some(own_roles().await)).await, StatusCode::OK);
     assert_eq!(get(CHATS, Some(own_roles().await)).await, StatusCode::OK);
+    assert_eq!(get(GROUPS, Some(own_roles().await)).await, StatusCode::OK);
     assert_eq!(
         get(FORMATIONS, Some(own_roles().await)).await,
         StatusCode::OK
@@ -160,6 +163,10 @@ fn mair_1233_the_contract_holds_every_operation_of_the_modules() {
             serde_json::to_value(calendar_api::endpoints::swagger::ApiDoc::openapi()),
         ),
         (
+            "core",
+            serde_json::to_value(core_api::endpoints::swagger::ApiDoc::openapi()),
+        ),
+        (
             "elearning",
             serde_json::to_value(elearning_api::endpoints::swagger::ApiDoc::openapi()),
         ),
@@ -215,11 +222,15 @@ fn mair_1233_module_searches_sit_under_their_domain() {
     assert!(paths.contains_key("/api/v1/calendar/search"));
     assert!(paths.contains_key("/api/v1/chats/search"));
     assert!(paths.contains_key("/api/v1/formations/search"));
+    assert!(paths.contains_key("/api/v1/user/search"));
     // ELearning's administration left `/api/v1/admin/users` to Core.
     assert!(paths.contains_key("/api/v1/admin/elearning/users/"));
-    assert!(!paths
-        .keys()
-        .any(|path| path.starts_with("/api/v1/admin/users")));
+    let core = serde_json::to_value(core_api::endpoints::swagger::ApiDoc::openapi())
+        .expect("serializable module contract");
+    assert_eq!(
+        spec["paths"]["/api/v1/admin/users/"]["get"]["operationId"],
+        core["paths"]["/api/v1/admin/users/"]["get"]["operationId"]
+    );
     assert!(!paths.contains_key("/api/v1/search"));
     assert!(paths.contains_key("/health") && paths.contains_key("/ready"));
     assert_eq!(spec["info"]["title"], "Mairie 360 API");

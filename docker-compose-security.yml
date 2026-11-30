@@ -17,6 +17,16 @@ x-common-env: &common-env
   DB_USER: core_api
   DB_HOST: postgres
   DB_PASSWORD: core-api-password
+  # Core module: it signs the session tokens (the key pair of the run, see test_secrets.sh), seals
+  # the second-factor secrets, and sends its e-mails through a fake Resend (WireMock).
+  JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?JWT_PRIVATE_KEY must be set, run the matching *_test.sh script}
+  TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?TOTP_ENCRYPTION_KEY must be set, run the matching *_test.sh script}
+  WEBAUTHN_RP_ID: "localhost"
+  WEBAUTHN_RP_ORIGIN: "http://localhost"
+  RESEND_API_KEY: "re_fake_local"
+  RESEND_BASE_URL: "http://fake-resend:8080"
+  EMAIL_DOMAIN: "mairie360.local"
+  EMAIL_SENDER_NAME: "Mairie 360 (test)"
   CALENDAR_DB_USER: calendar_api
   CALENDAR_DB_PASSWORD: calendar-api-password
   ELEARNING_DB_USER: elearning_api
@@ -202,3 +212,16 @@ services:
       - /zap/wrk/zap_hooks.py
       - -z
       - "-silent -config replacer.full_list(0).description=auth -config replacer.full_list(0).enabled=true -config replacer.full_list(0).matchtype=REQ_HEADER -config replacer.full_list(0).matchstr=Authorization -config replacer.full_list(0).regex=false -config replacer.full_list(0).replacement='Bearer ${ADMIN_JWT:?ADMIN_JWT must be set, run ./security_test.sh}'"
+
+  # Fake Resend (WireMock): the Core module sends its e-mails here; its journal is what the
+  # collection reads the links from.
+  fake-resend:
+    image: wiremock/wiremock:3.13.2@sha256:0d4ecb3e4dc8213fd7a4d37d6a78f6e6b553a6d2e15bd51b0999781282ac61b3
+    restart: always
+    command: ["--port", "8080", "--global-response-templating", "--max-request-journal-entries", "10000"]
+    volumes:
+      - ./tests/fake-resend/mappings:/home/wiremock/mappings:ro
+    expose:
+      - "8080"
+    networks:
+      - backend

@@ -1,0 +1,179 @@
+# Access matrix of Core_API (MAIR-288, epic MAIR-284).
+#
+# A decision of the mairie, proposed by Mairie 360: for every operation of the OpenAPI, who may
+# call it. tests/endpoints/access_matrix.rs reads the spec the API serves and fails when an
+# operation is missing here or listed here without existing, then calls every operation as each
+# role and checks the answer: an allowed caller never gets 401 / 403, any other caller gets 403
+# (401 without a session). Change this file and the code together.
+#
+# Keys of an operation ("METHOD /path" of the OpenAPI):
+#   access     public          no session needed
+#              authenticated   any session (every role, Guest included)
+#              admin           the `/api/v1/admin` scope: Admin only (admin_guard)
+#   roles      roles that pass whatever the instance (global right, e.g. `update_all`)
+#   ownership  who else passes, for one instance:
+#              self            the caller's own data (the JWT's user)
+#              owner           the instance's owner (owner_id), or an ACL entry
+#              member          a member of the group, or an ACL entry granting `read`
+#   personal   personal fields of the answer (gdpr/inventory.yaml of Database), for the review
+#   token      true when the body carries a credential (one-time or refresh token): its 401 / 403
+#              answer a wrong token, not an access decision
+#   note       the rule when it is not obvious
+#
+# Decisions of the mairie (2026-10-08): the phone number of an agent is visible to every agent
+# (professional use); a Guest only gets the default access of its role; an archived account is
+# only visible to itself and to the administrators. The directory can be closed to the agents
+# that only have the Guest role with DIRECTORY_GUEST_ACCESS=none (default: all).
+
+version: 1
+api: core
+roles: [Admin, Maire, Responsable, User, Guest]
+
+operations:
+  # --- Probes and authentication: no session ---
+  GET /health: {access: public}
+  GET /ready: {access: public}
+  POST /api/v1/auth/login: {access: public, token: true, note: "a protected account gets a login token instead of a session (MAIR-805)"}
+  POST /api/v1/auth/login/2fa: {access: public, token: true, note: "needs the login token of the second step and a valid code (MAIR-805)"}
+  POST /api/v1/auth/2fa/setup: {access: public, token: true, note: "needs the enrolment token of a login that answered 2fa_setup_required; returns the TOTP secret of the pending enrolment (MAIR-808)"}
+  POST /api/v1/auth/2fa/confirm: {access: public, token: true, note: "needs the enrolment token and a valid first code; opens the session and returns the backup codes, shown once (MAIR-808)"}
+  POST /api/v1/auth/passkey/options: {access: public, note: "challenge of a discoverable passkey sign-in, no account is named (MAIR-810)"}
+  POST /api/v1/auth/passkey: {access: public, token: true, note: "needs the single-use challenge and a passkey signature; opens the session, one 401 for every refusal (MAIR-810)"}
+  POST /api/v1/auth/passkey/setup/options: {access: public, token: true, note: "needs the enrolment token; starts the registration of a passkey, 403 when the policy refuses passkeys (MAIR-810)"}
+  POST /api/v1/auth/passkey/setup: {access: public, token: true, note: "needs the enrolment token and a passkey registration answer; opens the session, no backup codes (MAIR-810)"}
+  POST /api/v1/auth/force_change_password: {access: public, token: true, note: "needs the one-time first-connection token"}
+  POST /api/v1/auth/forgot_password: {access: public, note: "same answer for known and unknown e-mails"}
+  POST /api/v1/auth/confirm_email: {access: public, token: true, note: "needs the one-time token e-mailed to the new address; one 401 for an unknown, used or expired token"}
+  POST /api/v1/auth/reset_password: {access: public, token: true, note: "needs the one-time reset token"}
+  POST /api/v1/auth/logout: {access: public, token: true, note: "needs the refresh token of the session it ends; same 204 for an unknown token (MAIR-692)"}
+  GET /api/v1/auth/jwks: {access: public, note: "public keys only (MAIR-680), never the private key"}
+  POST /api/v1/sessions/refresh: {access: public, token: true, note: "needs the refresh token"}
+
+  # --- The caller's own account and sessions ---
+  GET /api/v1/user/me/:
+    access: authenticated
+    ownership: self
+    personal: [first_name, last_name, email, pending_email, phone_number, phone_country, status, roles, groups, biography, job_title, has_photo, service]
+  PATCH /api/v1/user/me/:
+    access: authenticated
+    ownership: self
+    note: "changing the e-mail needs the current password and the confirmation of the new address, which gets a link; the current address stays active until then"
+  PUT /api/v1/user/me/photo: {access: authenticated, ownership: self, note: "WebP of at most 100 KiB, checked on its signature"}
+  GET /api/v1/user/me/photo: {access: authenticated, ownership: self, personal: [photo]}
+  DELETE /api/v1/user/me/photo: {access: authenticated, ownership: self}
+  GET /api/v1/user/me/export: {access: authenticated, ownership: self, personal: [user, data], note: "export_user_data() of the caller (GDPR art. 15 and 20, MAIR-289)"}
+  GET /api/v1/user/me/notifications/: {access: authenticated, ownership: self}
+  PATCH /api/v1/user/me/notifications/: {access: authenticated, ownership: self}
+  GET /api/v1/user/me/2fa/: {access: authenticated, ownership: self}
+  POST /api/v1/user/me/2fa/setup/: {access: authenticated, ownership: self, token: true, note: "returns the TOTP secret of the pending enrolment (MAIR-805)"}
+  POST /api/v1/user/me/2fa/confirm/: {access: authenticated, ownership: self, token: true, note: "returns the backup codes, shown once (MAIR-805)"}
+  POST /api/v1/user/me/2fa/disable/: {access: authenticated, ownership: self, note: "needs the password and a valid code (MAIR-805)"}
+  POST /api/v1/user/me/2fa/backup-codes/: {access: authenticated, ownership: self, token: true, note: "needs a valid code, returns new backup codes shown once (MAIR-805)"}
+  GET /api/v1/user/me/passkeys/: {access: authenticated, ownership: self, note: "label and dates only, never the key (MAIR-810)"}
+  POST /api/v1/user/me/passkeys/options/: {access: authenticated, ownership: self, note: "registration challenge (MAIR-810)"}
+  POST /api/v1/user/me/passkeys/: {access: authenticated, ownership: self, note: "needs the pending registration; security e-mail to the agent (MAIR-810)"}
+  DELETE /api/v1/user/me/passkeys/{id}/: {access: authenticated, ownership: self, note: "own passkeys only, another account's answers 404; security e-mail (MAIR-810)"}
+  PATCH /api/v1/user/me/passkeys/{id}/: {access: authenticated, ownership: self, note: "renames one of the caller's passkeys, another account's answers 404; no e-mail (MAIR-811)"}
+  GET /api/v1/user/me/security-alert/: {access: authenticated, ownership: self, personal: [ip_address, device_info], note: "latest unread stolen-session alert of the caller (MAIR-773)"}
+  POST /api/v1/user/me/security-alert/{alertId}/acknowledge/: {access: authenticated, ownership: self, note: "marks an alert of the caller read, another account's answers 404 (MAIR-773)"}
+  POST /api/v1/user/me/password: {access: authenticated, ownership: self, note: "needs the current password, rate limited per user; revokes the other sessions (MAIR-823)"}
+  GET /api/v1/user/me/preferences/: {access: authenticated, ownership: self}
+  PATCH /api/v1/user/me/preferences/: {access: authenticated, ownership: self}
+  GET /api/v1/sessions/:
+    access: authenticated
+    ownership: self
+    personal: [ip_address, device_info, created_at]
+  GET /api/v1/sessions/history:
+    access: authenticated
+    ownership: self
+    personal: [ip_address, device_info, timestamp, action_type]
+  POST /api/v1/sessions/logout: {access: authenticated, ownership: self}
+  POST /api/v1/sessions/revoke: {access: authenticated, ownership: self, token: true, note: "a session of the caller only, named by its refresh token"}
+  DELETE /api/v1/sessions/{sessionId}/: {access: authenticated, ownership: self, note: "an active session of the caller only, never the current one (409); another account's answers 404 (MAIR-823)"}
+  POST /api/v1/sessions/revoke-others: {access: authenticated, ownership: self, note: "every active session of the caller but the current one (MAIR-823)"}
+  POST /api/v1/sessions/report: {access: authenticated, ownership: self, note: "the front proxy reports a use of the request's session from another device; closes it for certain / possible (MAIR-773)"}
+
+  # --- Directory ---
+  GET /api/v1/user/:
+    access: authenticated
+    roles: [Admin, Maire, Responsable, User, Guest]
+    personal: [first_name, last_name, email, roles, groups]
+    note: "active accounts only; closed to Guest-only agents with DIRECTORY_GUEST_ACCESS=none"
+  GET /api/v1/user/{id}/:
+    access: authenticated
+    roles: [Admin, Maire, Responsable, User, Guest]
+    personal: [first_name, last_name, email, phone_number, phone_country, status, is_archived, roles, groups]
+    note: "an archived account answers 404 except to itself and to the administrators; the phone is visible to every agent; closed to Guest-only agents (except their own record) with DIRECTORY_GUEST_ACCESS=none"
+  GET /api/v1/user/search:
+    access: authenticated
+    roles: [Admin, Maire, Responsable, User, Guest]
+    personal: [first_name, last_name, email]
+    note: "agents of the global search, active accounts only; an empty list (never 403) for Guest-only agents with DIRECTORY_GUEST_ACCESS=none"
+  GET /api/v1/roles/:
+    access: authenticated
+    roles: [Admin, Maire, Responsable, User, Guest]
+
+  # --- Groups (check_access on `groups`: read_all / update_all for Admin and Maire) ---
+  GET /api/v1/groups/:
+    access: authenticated
+    ownership: self
+    note: "the groups the caller is a member of"
+  POST /api/v1/groups/:
+    access: authenticated
+    roles: [Admin, Maire, Responsable, User, Guest]
+    note: "no right is checked: any agent creates a group and becomes its owner (the role rights grant `create` to Admin, Maire and Responsable only)"
+  GET /api/v1/groups/{group_id}/:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: member
+  GET /api/v1/groups/{group_id}/users/:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: member
+    note: "ids of the members only"
+  PATCH /api/v1/groups/{group_id}/: {access: authenticated, roles: [Admin, Maire], ownership: owner}
+  DELETE /api/v1/groups/{group_id}/: {access: authenticated, roles: [Admin, Maire], ownership: owner}
+  POST /api/v1/groups/{group_id}/users/: {access: authenticated, roles: [Admin, Maire], ownership: owner}
+  DELETE /api/v1/groups/{group_id}/users/{user_id}/: {access: authenticated, roles: [Admin, Maire], ownership: owner}
+
+  # --- Access control lists (groups and events only have an owner) ---
+  POST /api/v1/ressources/add_access: {access: authenticated, roles: [Admin], ownership: owner}
+  POST /api/v1/ressources/remove_access: {access: authenticated, roles: [Admin], ownership: owner}
+  POST /api/v1/ressources/{id}/access: {access: authenticated, roles: [Admin], ownership: owner}
+
+  # --- Administration: Admin only ---
+  GET /api/v1/admin/users/:
+    access: admin
+    roles: [Admin]
+    personal: [first_name, last_name, email, phone_number, phone_country, status, is_archived, roles, created_at, active_sessions, last_login_at, two_factor]
+  POST /api/v1/admin/users/: {access: admin, roles: [Admin]}
+  GET /api/v1/admin/users/{userId}/:
+    access: admin
+    roles: [Admin]
+    personal: [first_name, last_name, email, phone_number, phone_country, status, is_archived, roles, groups]
+  PATCH /api/v1/admin/users/{userId}/: {access: admin, roles: [Admin]}
+  DELETE /api/v1/admin/users/{userId}/: {access: admin, roles: [Admin], note: "archives the account and revokes its sessions"}
+  PATCH /api/v1/admin/users/{userId}/password: {access: admin, roles: [Admin]}
+  DELETE /api/v1/admin/users/{userId}/2fa: {access: admin, roles: [Admin], note: "removes the TOTP secret and backup codes, closes every session of the user (MAIR-805)"}
+  DELETE /api/v1/admin/users/{userId}/sessions: {access: admin, roles: [Admin], note: "closes every session of the user, published to the revocation list (MAIR-584)"}
+  DELETE /api/v1/admin/users/{userId}/sessions/{sessionId}: {access: admin, roles: [Admin], note: "closes one session of the user (MAIR-584)"}
+  GET /api/v1/admin/users/{userId}/connection-logs: {access: admin, roles: [Admin], personal: [ip_address, device_info], note: "sign-in journal of the user, latest 100 lines (MAIR-773)"}
+  POST /api/v1/admin/users/{userId}/suspend: {access: admin, roles: [Admin], note: "suspends the account and closes its sessions; not one's own account (MAIR-904)"}
+  POST /api/v1/admin/users/{userId}/reactivate: {access: admin, roles: [Admin], note: "ends the suspension (MAIR-904)"}
+  GET /api/v1/admin/two-factor-policy: {access: admin, roles: [Admin], note: "reads the two-factor policy of the instance (MAIR-808)"}
+  PUT /api/v1/admin/two-factor-policy: {access: admin, roles: [Admin], note: "replaces the two-factor policy: mandatory or not, allowed modes; audited (MAIR-808)"}
+  GET /api/v1/admin/security-alerts/: {access: admin, roles: [Admin], personal: [user, ip_address, device_info], note: "stolen-session alerts of the last 30 days (MAIR-773)"}
+  POST /api/v1/admin/users/{userId}/erase: {access: admin, roles: [Admin], note: "erasure (GDPR art. 17, MAIR-289): anonymize_user(), sessions revoked"}
+  GET /api/v1/admin/users/{userId}/export: {access: admin, roles: [Admin], personal: [user, data], note: "export_user_data() (GDPR art. 15 and 20, MAIR-289)"}
+  POST /api/v1/admin/users/{userId}/roles/: {access: admin, roles: [Admin]}
+  DELETE /api/v1/admin/users/{userId}/roles/{roleId}: {access: admin, roles: [Admin]}
+  PUT /api/v1/admin/users/{userId}/service: {access: admin, roles: [Admin], note: "attaches the agent to a service of the mairie, or detaches them (MAIR-923)"}
+  GET /api/v1/admin/services/: {access: admin, roles: [Admin], note: "services of the mairie and their agent counts (MAIR-923)"}
+  POST /api/v1/admin/services/: {access: admin, roles: [Admin]}
+  PATCH /api/v1/admin/services/{serviceId}: {access: admin, roles: [Admin]}
+  DELETE /api/v1/admin/services/{serviceId}: {access: admin, roles: [Admin], note: "its agents are left without a service"}
+  GET /api/v1/admin/roles/: {access: admin, roles: [Admin]}
+  POST /api/v1/admin/roles/: {access: admin, roles: [Admin]}
+  PUT /api/v1/admin/roles/{id}: {access: admin, roles: [Admin]}
+  PATCH /api/v1/admin/roles/{id}: {access: admin, roles: [Admin]}
+  DELETE /api/v1/admin/roles/{id}: {access: admin, roles: [Admin]}

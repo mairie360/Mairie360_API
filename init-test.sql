@@ -143,6 +143,19 @@ CROSS JOIN (SELECT 2 UNION ALL SELECT 42 UNION ALL SELECT generate_series(3001, 
 WHERE r.name = 'User'
 ON CONFLICT DO NOTHING;
 
+-- Core: the ids of the path parameter examples of its spec, for the ZAP scan. User 42 and group 3
+-- are seeded above (user 42 joins the group here); role 6 and service 3 are Core's alone.
+INSERT INTO group_members (group_id, user_id) VALUES (3, 42)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO roles (id, name, description, can_be_deleted)
+VALUES (6, 'agent', 'Agent municipal', TRUE)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO services (id, name)
+VALUES (3, 'Voirie')
+ON CONFLICT DO NOTHING;
+
 -- Explicit ids do not advance the SERIAL sequence: move it past the fixtures so users created
 -- later do not collide with them.
 
@@ -245,3 +258,5 @@ SELECT setval(pg_get_serial_sequence('groups', 'id'), GREATEST((SELECT MAX(id) F
 SELECT setval(pg_get_serial_sequence('events', 'id'), GREATEST((SELECT MAX(id) FROM events), 1));
 SELECT setval(pg_get_serial_sequence('conversations', 'id'), GREATEST((SELECT MAX(id) FROM conversations), 1));
 SELECT setval(pg_get_serial_sequence('messages', 'id'), GREATEST((SELECT MAX(id) FROM messages), 1));
+SELECT setval(pg_get_serial_sequence('roles', 'id'), GREATEST((SELECT MAX(id) FROM roles), 1));
+SELECT setval(pg_get_serial_sequence('services', 'id'), GREATEST((SELECT MAX(id) FROM services), 1));

@@ -48,3 +48,9 @@ erase:
       path: "/api/v1/chats/{{chat_id}}/"
       headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
     expect: [404]
+  - name: erase the persona (anonymization, MAIR-289)
+    request:
+      method: POST
+      path: "/api/v1/admin/users/{{user_id}}/erase"
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+    expect: [200]
