@@ -34,24 +34,37 @@ if [ ! -f "$CICD_DIR/tests/k6/coverage.js" ]; then
     git clone --quiet --depth 1 --branch "$CICD_VERSION" https://github.com/mairie360/CICD "$CICD_DIR" || exit 1
 fi
 
-echo "==> [1/4] Starting the stack and the ZAP scan..."
-# Fresh database on every run (MAIR-474): a volume left by a previous run would hand the
-# stack its rows (rows the scan deleted, the previous volume seed) instead of the seed under test.
-docker compose -f "$COMPOSE_FILE" down -v --remove-orphans > /dev/null 2>&1
-docker compose -f "$COMPOSE_FILE" up -d
+# One module at a time: each gets a fresh stack (the scan creates and deletes rows) and a ZAP scan
+# of its part of the contract only, so that ZAP never holds the requests and alerts of the whole
+# API at once. SECURITY_MODULES narrows the list (e.g. `SECURITY_MODULES="core" ./security_test.sh`).
+MODULES="${SECURITY_MODULES:-server core project calendar message elearning}"
+EXIT_CODE=0
+FAILED=""
+for ZAP_MODULE in $MODULES; do
+    export ZAP_MODULE
+    echo "==> [$ZAP_MODULE 1/4] Starting the stack and the ZAP scan..."
+    docker compose -f "$COMPOSE_FILE" down -v --remove-orphans > /dev/null 2>&1
+    docker compose -f "$COMPOSE_FILE" up -d
 
-echo "==> [2/4] Waiting for the ZAP scan to finish..."
-docker compose -f "$COMPOSE_FILE" wait "$SERVICE_NAME"
-EXIT_CODE=$?
+    echo "==> [$ZAP_MODULE 2/4] Waiting for the ZAP scan to finish..."
+    docker compose -f "$COMPOSE_FILE" wait "$SERVICE_NAME"
+    MODULE_EXIT=$?
 
-echo "==> [3/4] Report (logs)..."
-docker compose -f "$COMPOSE_FILE" logs "$SERVICE_NAME"
+    echo "==> [$ZAP_MODULE 3/4] Report (logs)..."
+    docker compose -f "$COMPOSE_FILE" logs "$SERVICE_NAME"
 
-echo "==> [4/4] Cleaning up the containers..."
-docker compose -f "$COMPOSE_FILE" down -v
+    echo "==> [$ZAP_MODULE 4/4] Cleaning up the containers..."
+    docker compose -f "$COMPOSE_FILE" down -v --remove-orphans
+
+    echo "==> $ZAP_MODULE: exit code $MODULE_EXIT"
+    if [ "$MODULE_EXIT" -ne 0 ]; then
+        EXIT_CODE=$MODULE_EXIT
+        FAILED="$FAILED $ZAP_MODULE"
+    fi
+done
 
 echo "----------------------------------------"
-echo "Final exit code: $EXIT_CODE"
+echo "Final exit code: $EXIT_CODE${FAILED:+ (failed modules:$FAILED)}"
 echo "----------------------------------------"
 
 exit $EXIT_CODE

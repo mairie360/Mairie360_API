@@ -1,6 +1,6 @@
 // k6 handlers of the ELearning module, composed by /load-test.js (see its header).
 //
-// Volume seed (init-perf.sql): 2 000 learners (200001-202000) enrolled in 15 of 300 formations of
+// Volume seed (init-perf/elearning.sql): 2 000 learners (200001-202000) enrolled in 15 of 300 formations of
 // 10 modules each. The reads run as the Admin (administration lists, indicators) and as random
 // learners; each write handler works on the seeded learner of its own VU, so the handlers do not
 // depend on their order; `formations_rush` is `GET /formations/` as learners at the fixed arrival
@@ -12,7 +12,7 @@ import { PROFILE } from '/k6/common.js';
 
 const BASE_URL = (__ENV.BASE_URL || 'http://localhost:3000').replace(/\/+$/, '');
 
-// EdDSA tokens of the Admin seeded by liquibase (sub=1) and of the learners of init-perf.sql
+// EdDSA tokens of the Admin seeded by liquibase (sub=1) and of the learners of init-perf/elearning.sql
 // ({ "<user id>": "<jwt>" }), signed by performance_test.sh with the run's key like Core signs them
 // (test_secrets.sh, MAIR-428, MAIR-680): k6 cannot sign Ed25519 itself, and no token is committed.
 const TOKENS = JSON.parse(open(__ENV.JWT_TOKENS_FILE || '/tokens.json'));
@@ -27,7 +27,7 @@ function jwt(id) {
 const TOKEN = jwt(1);
 const AUTH = { Authorization: `Bearer ${TOKEN}` };
 
-// Rows of init-perf.sql.
+// Rows of init-perf/elearning.sql.
 const LEARNERS = { first: 200001, count: 2000 };
 const PERF_FORMATIONS = { first: 5000, count: 300 };
 const ENROLMENTS_PER_LEARNER = 15;
@@ -330,7 +330,7 @@ export const writeHandlers = {
     });
   },
 
-  // Progress of a seeded learner: the module after the ones init-perf.sql completed (an
+  // Progress of a seeded learner: the module after the ones init-perf/elearning.sql completed (an
   // idempotent upsert, no inverse route).
   'PATCH /api/v1/formations/{formation_id}/{module_id}/': ({ request }) => {
     const learner = randomLearner();

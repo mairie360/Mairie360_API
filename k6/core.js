@@ -1,6 +1,6 @@
 // k6 handlers of the Core module, composed by /load-test.js (see its header).
 //
-// Volume seed (init-perf.sql): 10 000 agents and 300 groups. The authentication flows run end to end
+// Volume seed (init-perf/core.sql): 10 000 agents and 300 groups. The authentication flows run end to end
 // on throwaway accounts: the Admin creates the account, first sign-in (412), forced password change,
 // sign-in, refresh, revocation, and the password reset through the token the API e-mails to the fake
 // Resend (read from its request journal).
@@ -46,7 +46,7 @@ const EXPORT_RATE_PER_MINUTE = 6;
 const LOGIN_RUSH_RATE = PROFILE.loginRushRate;
 const LOGIN_RUSH_ACCOUNTS = 40;
 
-// Agents seeded by init-perf.sql (perf.agent.<n>@mairie360.fr), 20 per page of the admin list.
+// Agents seeded by init-perf/core.sql (perf.agent.<n>@mairie360.fr), 20 per page of the admin list.
 const SEEDED_AGENTS = 10000;
 const ADMIN_PAGE_SIZE = 20;
 

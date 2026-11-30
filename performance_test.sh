@@ -23,7 +23,7 @@ echo "==> API image under test: $IMAGE_REF"
 # shellcheck source=test_secrets.sh
 source "$(dirname "$0")/test_secrets.sh" || exit 1
 # Tokens of the seeded callers of the k6 handlers (k6 cannot sign Ed25519): the Admin, users 2, 3 and 4
-# (init-test.sql) and the agents and Responsables of init-perf.sql. Keep the ranges in step with the
+# (init-test.sql) and the accounts of the init-perf/<module>.sql seeds. Keep the ranges in step with the
 # top of the k6/<module>.js files.
 JWT_TOKENS_FILE="$(mktemp --suffix=.json)"
 chmod 644 "$JWT_TOKENS_FILE"  # read by the k6 container user
@@ -58,24 +58,39 @@ trap 'rm -f "$CPUSET_FILE" "$JWT_TOKENS_FILE"' EXIT
 } > "$CPUSET_FILE"
 echo "==> Stack pinned to $CPUS CPUs (PERF_CPUS=$PERF_CPUS)"
 
-echo "==> [1/4] Starting the stack and the k6 load test..."
-# Fresh database on every run (MAIR-474): a volume left by a previous run would hand the
-# stack its rows (rows the scan deleted, the previous volume seed) instead of the seed under test.
-docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" down -v --remove-orphans > /dev/null 2>&1
-docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" up -d
+# One module at a time: each gets a fresh stack seeded with its own volume (init-perf/<module>.sql)
+# and a k6 run of its handlers only, so that Postgres and k6 never hold the load of every module at
+# once. PERF_MODULES narrows the list (e.g. `PERF_MODULES="core" ./performance_test.sh`).
+MODULES="${PERF_MODULES:-server core project calendar message elearning}"
+EXIT_CODE=0
+FAILED=""
+for K6_MODULE in $MODULES; do
+    export K6_MODULE
+    echo "==> [$K6_MODULE 1/4] Starting the stack and the k6 load test..."
+    # Fresh database on every run: a volume left by a previous run would hand the stack its rows
+    # (rows the scan deleted, the seed of another module) instead of the seed under test.
+    docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" down -v --remove-orphans > /dev/null 2>&1
+    docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" up -d
 
-echo "==> [2/4] Waiting for the k6 load test to finish..."
-docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" wait "$SERVICE_NAME"
-EXIT_CODE=$?
+    echo "==> [$K6_MODULE 2/4] Waiting for the k6 load test to finish..."
+    docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" wait "$SERVICE_NAME"
+    MODULE_EXIT=$?
 
-echo "==> [3/4] Report (logs)..."
-docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" logs "$SERVICE_NAME"
+    echo "==> [$K6_MODULE 3/4] Report (logs)..."
+    docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" logs "$SERVICE_NAME"
 
-echo "==> [4/4] Cleaning up the containers..."
-docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" down -v
+    echo "==> [$K6_MODULE 4/4] Cleaning up the containers..."
+    docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" down -v --remove-orphans
+
+    echo "==> $K6_MODULE: exit code $MODULE_EXIT"
+    if [ "$MODULE_EXIT" -ne 0 ]; then
+        EXIT_CODE=$MODULE_EXIT
+        FAILED="$FAILED $K6_MODULE"
+    fi
+done
 
 echo "----------------------------------------"
-echo "Final exit code: $EXIT_CODE"
+echo "Final exit code: $EXIT_CODE${FAILED:+ (failed modules:$FAILED)}"
 echo "----------------------------------------"
 
 exit $EXIT_CODE

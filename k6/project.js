@@ -1,6 +1,6 @@
 // k6 handlers of the Project module, composed by /load-test.js (see its header).
 //
-// Volume seed (init-perf.sql): 5 000 projects, 50 000 tasks, 2 100 accounts in 100 teams, a hot
+// Volume seed (init-perf/project.sql): 5 000 projects, 50 000 tasks, 2 100 accounts in 100 teams, a hot
 // project 12 with 2 000 tasks (200 active, 1 800 archived) and a task 87 with 1 000 comments and
 // 1 000 history entries.
 // - reads: each call picks a caller (the Admin, a seeded Responsable or a seeded agent) and a
@@ -31,7 +31,7 @@ const CALLER_TOKENS = JSON.parse(open(__ENV.JWT_TOKENS_FILE || '/tokens.json'));
 const MEMBER_ID = 2;
 const OTHER_MEMBER_ID = 3;
 
-// Rows of init-perf.sql.
+// Rows of init-perf/project.sql.
 const SEEDED_PROJECTS = 5000;
 const AGENTS = { first: 100001, count: 2000 };
 const MANAGERS = { first: 103001, count: 100 };
@@ -39,7 +39,7 @@ const MANAGERS = { first: 103001, count: 100 };
 const HOT_MANAGERS = 15;
 const HOT_PROJECT_ID = 12;
 const HOT_TASK_ID = 87;
-// Hot project 12 (init-perf.sql): 200 active tasks, 1 800 completed hence archived (MAIR-502).
+// Hot project 12 (init-perf/project.sql): 200 active tasks, 1 800 completed hence archived (MAIR-502).
 const HOT_TASKS = 200;
 const HOT_ARCHIVED_TASKS = 1800;
 const HOT_MEMBERS = 300;
@@ -49,7 +49,7 @@ const PAGE = 100;
 // (seeded by the Database, one status per category), so the hot project has three statuses
 // holding its 2 000 tasks.
 const CATEGORIES = ['Todo', 'InProgress', 'Completed'];
-// Dashboard window of `GET /tasks/` (MAIR-524): init-perf.sql spreads the due dates of an agent's
+// Dashboard window of `GET /tasks/` (MAIR-524): init-perf/project.sql spreads the due dates of an agent's
 // tasks from 10 days ago to 50 days ahead, so a 30-day window always holds some.
 const DUE_WINDOW_DAYS = 30;
 
