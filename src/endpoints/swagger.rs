@@ -32,6 +32,9 @@ pub fn api_docs_enabled(value: Option<&str>) -> bool {
             `/api` requires the session JWT (`Authorization: Bearer <jwt>`); error responses \
             (`4xx`, `5xx`) carry a `text/plain` body holding the message."
     ),
+    tags(
+        (name = "probes", description = "Unauthenticated liveness (`/health`) and readiness (`/ready`) probes, used by Docker and Kubernetes.")
+    ),
     nest((path = "/", api = HealthDoc))
 )]
 struct ServerDoc;
@@ -48,6 +51,10 @@ impl OpenApi for ApiDoc {
     fn openapi() -> utoipa::openapi::OpenApi {
         let mut document = ServerDoc::openapi();
         // One call per module, in the order the modules are mounted.
+        merge_module(
+            &mut document,
+            calendar_api::endpoints::swagger::ApiDoc::openapi(),
+        );
         merge_module(
             &mut document,
             project_api::endpoints::swagger::ApiDoc::openapi(),

@@ -31,8 +31,20 @@ async fn admin_token() -> String {
     core_token(*ADMIN_ID.get().expect("seeded admin"))
 }
 
-/// `GET /api/v1/projects/` as the seeded Admin, on a server whose own state is Core's role.
-async fn list_projects(modules: Option<ModuleStates>) -> StatusCode {
+/// A list of each module, read as the seeded Admin.
+const PROJECTS: &str = "/api/v1/projects/";
+const CALENDAR: &str = "/api/v1/calendar?start=2026-01-01T00:00:00Z&end=2026-01-31T00:00:00Z";
+
+/// Every module on the role of its former API.
+async fn own_roles() -> ModuleStates {
+    ModuleStates {
+        calendar: state_as("calendar_api").await,
+        project: state_as("project_api").await,
+    }
+}
+
+/// `GET uri` as the seeded Admin, on a server whose own state is Core's role.
+async fn get(uri: &str, modules: Option<ModuleStates>) -> StatusCode {
     set_jwt_env();
     let server_state = AppState::new(UNREACHABLE_REDIS.to_owned(), api_db_url().await).await;
     let token = admin_token().await;
@@ -48,7 +60,7 @@ async fn list_projects(modules: Option<ModuleStates>) -> StatusCode {
     )
     .await;
     let request = test::TestRequest::get()
-        .uri("/api/v1/projects/")
+        .uri(uri)
         .insert_header(("Authorization", format!("Bearer {token}")))
         .to_request();
     match test::try_call_service(&app, request).await {
@@ -57,31 +69,35 @@ async fn list_projects(modules: Option<ModuleStates>) -> StatusCode {
     }
 }
 
-/// The Project module answers on its own pool: the role of the server (`core_api`) has no grant on
-/// `projects`, `project_api` has.
+/// Each module answers on its own pool: the role of the server (`core_api`) has no grant on
+/// `projects` nor on the events, the roles of the modules have.
 #[actix_web::test]
 async fn mair_1233_a_module_runs_its_queries_as_its_own_role() {
-    let modules = ModuleStates {
-        project: state_as("project_api").await,
-    };
-    assert_eq!(list_projects(Some(modules)).await, StatusCode::OK);
+    assert_eq!(get(PROJECTS, Some(own_roles().await)).await, StatusCode::OK);
+    assert_eq!(get(CALENDAR, Some(own_roles().await)).await, StatusCode::OK);
 }
 
-/// Without a state of its own the module would run as the server's role, which Postgres refuses:
+/// Without a state of its own a module would run as the server's role, which Postgres refuses:
 /// the grants of a module do not leak to the others through a shared pool.
 #[actix_web::test]
 async fn mair_1233_a_module_on_the_role_of_the_server_is_refused_by_postgres() {
-    assert_eq!(list_projects(None).await, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(get(PROJECTS, None).await, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(get(CALENDAR, None).await, StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 /// A module given the role of another module is refused the same way.
 #[actix_web::test]
 async fn mair_1233_a_module_on_the_role_of_another_is_refused_by_postgres() {
-    let modules = ModuleStates {
+    let swapped = ModuleStates {
+        calendar: state_as("project_api").await,
         project: state_as("calendar_api").await,
     };
     assert_eq!(
-        list_projects(Some(modules)).await,
+        get(PROJECTS, Some(swapped.clone())).await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(
+        get(CALENDAR, Some(swapped)).await,
         StatusCode::INTERNAL_SERVER_ERROR
     );
 }
@@ -94,22 +110,33 @@ fn spec() -> serde_json::Value {
 #[core::prelude::v1::test]
 fn mair_1233_the_contract_holds_every_operation_of_the_modules() {
     let spec = spec();
-    let project = serde_json::to_value(project_api::endpoints::swagger::ApiDoc::openapi())
-        .expect("serializable module contract");
-    let mut checked = 0;
-    for (path, operations) in project["paths"].as_object().expect("paths") {
-        if !path.starts_with("/api/") {
-            continue;
+    let modules = [
+        (
+            "calendar",
+            serde_json::to_value(calendar_api::endpoints::swagger::ApiDoc::openapi()),
+        ),
+        (
+            "project",
+            serde_json::to_value(project_api::endpoints::swagger::ApiDoc::openapi()),
+        ),
+    ];
+    for (name, module) in modules {
+        let module = module.expect("serializable module contract");
+        let mut checked = 0;
+        for (path, operations) in module["paths"].as_object().expect("paths") {
+            if !path.starts_with("/api/") {
+                continue;
+            }
+            for (method, operation) in operations.as_object().expect("operations") {
+                assert_eq!(
+                    &spec["paths"][path][method]["responses"], &operation["responses"],
+                    "{method} {path}"
+                );
+                checked += 1;
+            }
         }
-        for (method, operation) in operations.as_object().expect("operations") {
-            assert_eq!(
-                &spec["paths"][path][method]["responses"], &operation["responses"],
-                "{method} {path}"
-            );
-            checked += 1;
-        }
+        assert!(checked > 0, "the {name} module documents no operation");
     }
-    assert!(checked > 0, "the Project module documents no operation");
 }
 
 /// The probes and the document exist once, and the search of a module sits under its domain:
@@ -119,6 +146,7 @@ fn mair_1233_module_searches_sit_under_their_domain() {
     let spec = spec();
     let paths = spec["paths"].as_object().expect("paths");
     assert!(paths.contains_key("/api/v1/projects/search"));
+    assert!(paths.contains_key("/api/v1/calendar/search"));
     assert!(!paths.contains_key("/api/v1/search"));
     assert!(paths.contains_key("/health") && paths.contains_key("/ready"));
     assert_eq!(spec["info"]["title"], "Mairie 360 API");

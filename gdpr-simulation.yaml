@@ -27,3 +27,12 @@ erase:
       path: "/api/v1/projects/{{project_id}}/"
       headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
     expect: [404]
+  - name: delete the event
+    request: {method: DELETE, path: "/api/v1/events/{{event_id}}/", headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
+    expect: [204]
+  - name: the persona's event is gone after its deletion
+    request:
+      method: GET
+      path: "/api/v1/events/{{event_id}}/"
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+    expect: [404]

@@ -1,7 +1,7 @@
 # One workspace for the whole API: this root package is the server (binary `mairie360_api`, the
 # merged OpenAPI document and the probes); each business module is a library crate under `crates/`.
 [workspace]
-members = [".", "crates/project"]
+members = [".", "crates/calendar", "crates/project"]
 resolver = "2"
 
 [package]
@@ -11,6 +11,7 @@ edition = "2021"
 
 [dependencies]
 actix-web = "4"
+calendar_api = { path = "crates/calendar" }
 mairie360_api_lib = { version = "6.0.0", features = ["otel"] }
 percent-encoding = "2.3"
 project_api = { path = "crates/project" }
