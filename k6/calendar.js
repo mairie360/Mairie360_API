@@ -215,10 +215,10 @@ export const scenarios = {
   calendar_rush: {
     executor: 'constant-arrival-rate',
     exec: 'calendarRushScenario',
-    startTime: '2m', // after the list rush of the Project module, the reads still at full load
+    startTime: '1m40s', // after the list rush of the Project module, the reads still at full load
     rate: CALENDAR_RUSH_RATE,
     timeUnit: '1s',
-    duration: '1m',
+    duration: '40s',
     preAllocatedVUs: 50,
     maxVUs: 200,
   },

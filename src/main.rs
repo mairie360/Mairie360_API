@@ -19,10 +19,10 @@ use mairie360_api::request_log::request_logger;
 
 use mairie360_api_lib::env_manager::{get_critical_env_var, get_env_var};
 use mairie360_api_lib::logging::telemetry::{init_telemetry, TracingLogger};
+use mairie360_api_lib::request_log::{hide_query, restore_query, RedactedRootSpanBuilder};
 use mairie360_api_lib::security::{rate_limit_middleware, JwtMiddleware, RateLimiter};
 use mairie360_api_lib::state::AppState;
 
-use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
 /// Postgres gets this many tries at startup, [`STARTUP_DB_RETRY_DELAY`] apart (about 30 s in all with
@@ -84,9 +84,13 @@ async fn main() -> std::io::Result<()> {
             .app_data(rate_limiter.clone())
             // Method and path only, never the query string (MAIR-290, see `request_log`).
             .wrap(request_logger())
-            // One span per request (MAIR-503), including those refused by `JwtMiddleware`; it
-            // continues the `traceparent` of the BFF.
-            .wrap(TracingLogger::default())
+            // One span per request, including those refused by `JwtMiddleware`; it continues
+            // the `traceparent` of the BFF. The query string is hidden from the span and given
+            // back to the handlers: the WebSocket route of the Message module is opened with
+            // values in its query string.
+            .wrap(from_fn(restore_query))
+            .wrap(TracingLogger::<RedactedRootSpanBuilder>::new())
+            .wrap(from_fn(hide_query))
             // nosniff, and text/plain on the plain-text answers (MAIR-262).
             .wrap(mairie360_api::endpoints::headers::default_headers())
             // 1. Swagger UI and the OpenAPI document (public), only where explicitly enabled:
@@ -95,7 +99,7 @@ async fn main() -> std::io::Result<()> {
                 if docs_enabled {
                     cfg.service(
                         SwaggerUi::new("/swagger-ui/{_:.*}")
-                            .url("/api-docs/openapi.json", ApiDoc::openapi()),
+                            .external_url_unchecked("/api-docs/openapi.json", ApiDoc::openapi()),
                     );
                 }
             })

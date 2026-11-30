@@ -1,3 +1,7 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Map, Value};
+
 use crate::endpoints::health::HealthDoc;
 use utoipa::openapi::schema::{ObjectBuilder, Type};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme};
@@ -42,63 +46,205 @@ struct ServerDoc;
 /// Tags a module documents for its own standalone document, which the server already has.
 const SERVER_TAGS: [&str; 1] = ["probes"];
 
+const SCHEMA_REF_PREFIX: &str = "#/components/schemas/";
+
 /// The OpenAPI document of the whole API: the server's probes plus the `/api/**` operations,
 /// schemas and tags of every module. This is what `/api-docs/openapi.json` serves and what
 /// `cargo open_api` prints for the contract package.
+///
+/// The documents are merged as JSON: a schema two modules define differently is renamed after
+/// its module, which means rewriting every reference to it.
 pub struct ApiDoc;
 
-impl OpenApi for ApiDoc {
-    fn openapi() -> utoipa::openapi::OpenApi {
-        let mut document = ServerDoc::openapi();
-        // One call per module, in the order the modules are mounted.
-        merge_module(
-            &mut document,
-            calendar_api::endpoints::swagger::ApiDoc::openapi(),
-        );
-        merge_module(
-            &mut document,
-            project_api::endpoints::swagger::ApiDoc::openapi(),
-        );
-        SecurityAddon.modify(&mut document);
-        RateLimitAddon.modify(&mut document);
+impl ApiDoc {
+    /// The merged document.
+    ///
+    /// # Panics
+    ///
+    /// When two modules document the same path, see [`merge_module`].
+    #[must_use]
+    pub fn openapi() -> Value {
+        let mut server = ServerDoc::openapi();
+        SecurityAddon.modify(&mut server);
+        let mut document = to_json(&server);
+        for (_, module) in disambiguated(modules()) {
+            merge_module(&mut document, module);
+        }
         document
     }
 }
 
-/// Adds what a module documents under `/api/` to `document`. Its probes, servers and title
-/// belong to the API it used to be: the server has one of each.
-///
-/// # Panics
-///
-/// When the module documents an operation or a schema name `document` already has: utoipa would
-/// keep the first one silently and the contract would describe the wrong route or body.
-fn merge_module(document: &mut utoipa::openapi::OpenApi, mut module: utoipa::openapi::OpenApi) {
-    module
-        .paths
-        .paths
-        .retain(|path, _| path.starts_with(PROTECTED_PREFIX));
-    module.servers = None;
-    if let Some(tags) = module.tags.as_mut() {
-        tags.retain(|tag| !SERVER_TAGS.contains(&tag.name.as_str()));
-    }
+fn to_json(document: &utoipa::openapi::OpenApi) -> Value {
+    serde_json::to_value(document).expect("an OpenAPI document serializes")
+}
 
-    for path in module.paths.paths.keys() {
-        assert!(
-            !document.paths.paths.contains_key(path),
-            "two modules document `{path}`"
-        );
+/// A module's document as JSON, with the `429` of the rate limiter on the operations that do not
+/// document one themselves.
+fn module_json(mut document: utoipa::openapi::OpenApi) -> Value {
+    RateLimitAddon.modify(&mut document);
+    to_json(&document)
+}
+
+/// The document of every module with the name that prefixes its schemas when they clash, in the
+/// order the modules are mounted.
+fn modules() -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "Calendar",
+            module_json(calendar_api::endpoints::swagger::ApiDoc::openapi()),
+        ),
+        (
+            "Message",
+            module_json(message_api::endpoints::swagger::ApiDoc::openapi()),
+        ),
+        (
+            "Project",
+            module_json(project_api::endpoints::swagger::ApiDoc::openapi()),
+        ),
+    ]
+}
+
+fn rename_refs(value: &mut Value, clashing: &BTreeSet<String>, prefix: &str) {
+    match value {
+        Value::String(text) => {
+            if let Some(name) = text.strip_prefix(SCHEMA_REF_PREFIX) {
+                if clashing.contains(name) {
+                    *text = format!("{SCHEMA_REF_PREFIX}{prefix}{name}");
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                rename_refs(item, clashing, prefix);
+            }
+        }
+        Value::Object(fields) => {
+            for field in fields.values_mut() {
+                rename_refs(field, clashing, prefix);
+            }
+        }
+        _ => {}
     }
-    if let (Some(known), Some(added)) = (document.components.as_ref(), module.components.as_ref()) {
-        for (name, schema) in &added.schemas {
-            if let Some(existing) = known.schemas.get(name) {
-                assert!(
-                    existing == schema,
-                    "two modules define a different schema named `{name}`"
-                );
+}
+
+/// Gives a name of its own to every schema two modules define differently under the same name:
+/// `User` of the Message and Project modules become `MessageUser` and `ProjectUser`, in each
+/// module that has one, whatever the order of the modules. Schemas that are identical everywhere,
+/// or defined by one module only, keep their name.
+fn disambiguated(mut documents: Vec<(&'static str, Value)>) -> Vec<(&'static str, Value)> {
+    let mut definitions: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (_, document) in &documents {
+        if let Some(schemas) = document["components"]["schemas"].as_object() {
+            for (name, schema) in schemas {
+                definitions
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(schema.to_string());
             }
         }
     }
-    document.merge(module);
+    let clashing: BTreeSet<String> = definitions
+        .into_iter()
+        .filter_map(|(name, shapes)| (shapes.len() > 1).then_some(name))
+        .collect();
+
+    for (prefix, document) in &mut documents {
+        if let Some(schemas) = document["components"]["schemas"].as_object_mut() {
+            let renamed: Vec<String> = schemas
+                .keys()
+                .filter(|name| clashing.contains(*name))
+                .cloned()
+                .collect();
+            for name in renamed {
+                if let Some(schema) = schemas.remove(&name) {
+                    schemas.insert(format!("{prefix}{name}"), schema);
+                }
+            }
+        }
+        rename_refs(document, &clashing, prefix);
+    }
+    documents
+}
+
+/// The object at `document[key]`, created when missing.
+fn object_at<'a>(document: &'a mut Value, key: &str) -> &'a mut Map<String, Value> {
+    let fields = document
+        .as_object_mut()
+        .expect("an OpenAPI document is an object");
+    let value = fields
+        .entry(key.to_owned())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !value.is_object() {
+        *value = Value::Object(Map::new());
+    }
+    value.as_object_mut().expect("just made an object")
+}
+
+/// Adds what a module documents under `/api/` to `document`: its operations, its schemas and its
+/// tags. Its probes, servers, title and security scheme belong to the API it used to be: the
+/// server has one of each.
+///
+/// # Panics
+///
+/// When the module documents a path `document` already has, or a schema of another shape under a
+/// name `document` already has: one of the two would be lost and the contract would describe the
+/// wrong route or body.
+fn merge_module(document: &mut Value, module: Value) {
+    let Value::Object(mut module) = module else {
+        panic!("an OpenAPI document is an object");
+    };
+
+    if let Some(Value::Object(paths)) = module.remove("paths") {
+        let known = object_at(document, "paths");
+        for (path, item) in paths {
+            if !path.starts_with(PROTECTED_PREFIX) {
+                continue;
+            }
+            assert!(!known.contains_key(&path), "two modules document `{path}`");
+            known.insert(path, item);
+        }
+    }
+
+    if let Some(Value::Object(mut components)) = module.remove("components") {
+        if let Some(Value::Object(schemas)) = components.remove("schemas") {
+            let known = object_at(object_at_value(document, "components"), "schemas");
+            for (name, schema) in schemas {
+                match known.get(&name) {
+                    Some(existing) => assert!(
+                        existing == &schema,
+                        "two modules define a different schema named `{name}`"
+                    ),
+                    None => {
+                        known.insert(name, schema);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(Value::Array(tags)) = module.remove("tags") {
+        let fields = document
+            .as_object_mut()
+            .expect("an OpenAPI document is an object");
+        let known = fields
+            .entry("tags".to_owned())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if let Value::Array(known) = known {
+            for tag in tags {
+                let name = tag["name"].as_str().unwrap_or_default().to_owned();
+                let documented = known.iter().any(|existing| existing["name"] == name);
+                if !documented && !SERVER_TAGS.contains(&name.as_str()) {
+                    known.push(tag);
+                }
+            }
+        }
+    }
+}
+
+/// `document[key]` as a JSON value holding an object, created when missing.
+fn object_at_value<'a>(document: &'a mut Value, key: &str) -> &'a mut Value {
+    object_at(document, key);
+    &mut document[key]
 }
 
 /// Declares the authentication of every operation, mirroring the `main.rs` wiring: the
@@ -205,10 +351,13 @@ impl Modify for RateLimitAddon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
 
     fn spec() -> Value {
-        serde_json::from_str(&ApiDoc::openapi().to_json().unwrap()).unwrap()
+        ApiDoc::openapi()
+    }
+
+    fn project() -> Value {
+        module_json(project_api::endpoints::swagger::ApiDoc::openapi())
     }
 
     #[test]
@@ -221,36 +370,77 @@ mod tests {
         assert!(!api_docs_enabled(Some("false")));
     }
 
+    fn refs(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::String(text) => {
+                if let Some(name) = text.strip_prefix(SCHEMA_REF_PREFIX) {
+                    found.push(name.to_owned());
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| refs(item, found)),
+            Value::Object(fields) => fields.values().for_each(|field| refs(field, found)),
+            _ => {}
+        }
+    }
+
+    /// Project and Message both define a `User`, with different fields: each keeps its own under
+    /// the name of its module, and no reference points at a schema that is gone.
+    #[test]
+    fn clashing_schemas_are_named_after_their_module() {
+        let spec = spec();
+        let schemas = spec["components"]["schemas"].as_object().unwrap();
+        assert!(schemas.contains_key("MessageUser") && schemas.contains_key("ProjectUser"));
+        assert!(!schemas.contains_key("User"));
+
+        let mut found = Vec::new();
+        refs(&spec, &mut found);
+        assert!(!found.is_empty());
+        for name in found {
+            assert!(
+                schemas.contains_key(&name),
+                "dangling reference to `{name}`"
+            );
+        }
+    }
+
     /// Two modules documenting the same path would silently lose one of the two operations.
     #[test]
     #[should_panic(expected = "two modules document `/api/v1/")]
     fn merging_a_module_twice_is_refused() {
-        let mut document = ServerDoc::openapi();
-        merge_module(
-            &mut document,
-            project_api::endpoints::swagger::ApiDoc::openapi(),
-        );
-        merge_module(
-            &mut document,
-            project_api::endpoints::swagger::ApiDoc::openapi(),
-        );
+        let mut document = to_json(&ServerDoc::openapi());
+        merge_module(&mut document, project());
+        merge_module(&mut document, project());
+    }
+
+    /// A schema that kept the name another module uses for another shape is refused.
+    #[test]
+    #[should_panic(expected = "two modules define a different schema named `Shared`")]
+    fn merging_two_shapes_under_one_name_is_refused() {
+        let module = |kind: &str, path: &str| {
+            serde_json::json!({
+                "paths": { path: {} },
+                "components": { "schemas": { "Shared": { "type": kind } } }
+            })
+        };
+        let mut document = serde_json::json!({});
+        merge_module(&mut document, module("string", "/api/v1/a"));
+        merge_module(&mut document, module("integer", "/api/v1/b"));
     }
 
     /// The probes of a module are the ones of the API it used to be: the server keeps its own.
     #[test]
     fn a_module_brings_only_its_api_operations() {
-        let mut document = utoipa::openapi::OpenApi::default();
-        merge_module(
-            &mut document,
-            project_api::endpoints::swagger::ApiDoc::openapi(),
-        );
-        assert!(!document.paths.paths.is_empty());
-        assert!(document
-            .paths
-            .paths
-            .keys()
-            .all(|path| path.starts_with(PROTECTED_PREFIX)));
-        assert!(document.servers.is_none());
+        let mut document = serde_json::json!({});
+        merge_module(&mut document, project());
+        let paths = document["paths"].as_object().unwrap();
+        assert!(!paths.is_empty());
+        assert!(paths.keys().all(|path| path.starts_with(PROTECTED_PREFIX)));
+        assert!(document.get("servers").is_none());
+        assert!(document["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|tag| tag["name"] != "probes"));
     }
 
     #[test]

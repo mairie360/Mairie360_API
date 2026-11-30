@@ -185,3 +185,76 @@ steps:
       headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
       json: {status: "{{marker.first_name}}"}
     expect: [400]
+  # --- Message module ---
+  - name: create a chat named after the marker
+    request:
+      method: POST
+      path: /api/v1/chats/
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {name: "{{marker.first_name}} {{marker.last_name}}", members: [2]}
+    capture:
+      chat_id: body.id
+  - name: create a chat with members of the wrong type (deliberate error)
+    request:
+      method: POST
+      path: /api/v1/chats/
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {name: "{{marker.first_name}} {{marker.last_name}}", members: ["{{marker.email}}"]}
+    expect: [400]
+  - name: list the chats with a refused page size (deliberate error, query string)
+    request: {method: GET, path: "/api/v1/chats/?limit={{marker.last_name}}", headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
+    expect: [400]
+  - name: post a message with the marker's contact
+    request:
+      method: POST
+      path: "/api/v1/chats/{{chat_id}}/messages/"
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {content: "Call {{marker.first_name}} {{marker.last_name}} on {{marker.phone}} or {{marker.email}}"}
+    capture:
+      message_id: body.id
+  - name: post a message quoting a value of the wrong type (deliberate error)
+    request:
+      method: POST
+      path: "/api/v1/chats/{{chat_id}}/messages/"
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {content: "Call {{marker.first_name}}", citation: "{{marker.phone}}"}
+    expect: [400]
+  - name: post a message in a chat that does not exist (deliberate error)
+    request:
+      method: POST
+      path: /api/v1/chats/999999/messages/
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {content: "Call {{marker.first_name}} {{marker.last_name}} on {{marker.phone}}"}
+    expect: [404]
+  - name: edit the message
+    request:
+      method: PATCH
+      path: "/api/v1/chats/{{chat_id}}/messages/{{message_id}}/"
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {content: "{{marker.last_name}} moved, new number {{marker.phone}}"}
+  - name: edit a message that does not exist (deliberate error)
+    request:
+      method: PATCH
+      path: "/api/v1/chats/{{chat_id}}/messages/999999/"
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {content: "{{marker.last_name}} moved, new number {{marker.phone}}"}
+    expect: [404]
+  - name: read the chat
+    request: {method: GET, path: "/api/v1/chats/{{chat_id}}/", headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
+  - name: read the chat with a refused cursor (deliberate error, query string)
+    request: {method: GET, path: "/api/v1/chats/{{chat_id}}/?before={{marker.email}}", headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
+    expect: [400]
+  - name: acknowledge with a value of the wrong type (deliberate error)
+    request:
+      method: POST
+      path: "/api/v1/chats/{{chat_id}}/read/"
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {readUntilMessageId: "{{marker.last_name}}"}
+    expect: [400]
+  - name: add members of the wrong type (deliberate error)
+    request:
+      method: POST
+      path: "/api/v1/chats/{{chat_id}}/users/"
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {users_id: ["{{marker.first_name}}"]}
+    expect: [400]

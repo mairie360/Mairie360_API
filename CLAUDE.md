@@ -51,6 +51,22 @@ Modules taken over so far: **Project** (`crates/project`, role `project_api`; it
 `calendar_api`; its search moved to `/api/v1/calendar/search`, and `/calendar` is now a scope
 holding the calendar view and that search).
 
+**Message** (`crates/message`, role `message_api`): every route it mounted on the bare `/api/v1/`
+now sits under `/api/v1/chats/` (`/chats/`, `/chats/{chat_id}/…`, `/chats/direct/`, `/chats/unread/`,
+`/chats/search`, `/chats/ws`). Its realtime side (the WebSocket connections of the instance, the
+Redis relay between instances and the event listener) is started once by
+`message_api::MessageModule::start`, called from `ModuleStates::from_env`; its scope carries both
+the module's state and that realtime state. Because the WebSocket route is opened with values in
+its query string, `main.rs` hides the query string from the request span (`hide_query` /
+`restore_query`, `RedactedRootSpanBuilder`). `tests/websocket/journey.mjs` runs after newman in
+the integration stack (`ws-journey`, profile `journey`), and `tests/mair_661_websocket_stacks.rs`
+keeps the stacks covering the socket.
+
+The contract is merged as JSON (`swagger.rs::ApiDoc::openapi()` returns a `serde_json::Value`): a
+schema two modules define differently under one name is renamed after its module in each of them
+(`MessageUser`, `ProjectUser`) and every `$ref` follows; schemas that are identical or unique keep
+their name.
+
 Every former API documented a `global_search` operation and `GlobalSearch*` schemas of its own
 shape: a module names them after itself in the merged contract (`#[schema(as = CalendarSearchItem)]`,
 `operation_id = "search_calendar"`); `tests/mair_1233_modules_test.rs` refuses a duplicate

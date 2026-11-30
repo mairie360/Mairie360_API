@@ -3,7 +3,6 @@
 //! or an example.
 
 use mairie360_api::endpoints::swagger::ApiDoc;
-use utoipa::OpenApi;
 
 /// French texts kept on purpose, removed before the check.
 const ALLOWED: &[&str] = &[
@@ -82,7 +81,7 @@ fn is_french(text: &str) -> bool {
 
 #[test]
 fn mair_247_openapi_contract_has_no_french_text() {
-    let spec = serde_json::to_value(ApiDoc::openapi()).expect("the spec serializes");
+    let spec = ApiDoc::openapi();
     let mut texts = Vec::new();
     strings(&spec, &mut texts);
     let french: Vec<&String> = texts.iter().filter(|t| is_french(t)).collect();

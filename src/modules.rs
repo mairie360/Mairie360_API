@@ -40,16 +40,23 @@ impl Connection {
 pub struct ModuleStates {
     /// Events, their members and the calendar view, as `calendar_api`.
     pub calendar: web::Data<AppState>,
+    /// Chats, messages and their realtime delivery, as `message_api`.
+    pub message: message_api::MessageModule,
     /// Projects, tasks, statuses, templates and members, as `project_api`.
     pub project: web::Data<AppState>,
 }
 
 impl ModuleStates {
     /// One pool per module, from `<MODULE>_DB_USER` / `<MODULE>_DB_PASSWORD` (`CALENDAR_...`,
-    /// `PROJECT_...`).
+    /// `MESSAGE_...`, `PROJECT_...`).
     pub async fn from_env(connection: &Connection) -> Self {
         Self {
             calendar: connection.state_as("CALENDAR").await,
+            // Also starts the relay and the listener of the WebSocket events.
+            message: message_api::MessageModule::start(
+                connection.state_as("MESSAGE").await,
+                &connection.redis_url,
+            ),
             project: connection.state_as("PROJECT").await,
         }
     }
@@ -59,6 +66,7 @@ impl ModuleStates {
     pub fn named(&self) -> Vec<(&'static str, &AppState)> {
         vec![
             ("calendar", self.calendar.get_ref()),
+            ("message", self.message.state.get_ref()),
             ("project", self.project.get_ref()),
         ]
     }
