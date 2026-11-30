@@ -13,7 +13,7 @@ use crate::common::{
 use actix_web::http::Method;
 use actix_web::{http::StatusCode, test, web, App};
 use core_api::database::users::list_directory::DIRECTORY_CACHE_TTL_SECONDS;
-use core_api::endpoints::{config, public_config};
+use core_api::endpoints::config;
 use mairie360_api_lib::jwt_manager::generate_jwt;
 use mairie360_api_lib::smart_db::SmartDatabase;
 use mairie360_api_lib::test_setup::queries_setup::ADMIN_ID;
@@ -75,7 +75,7 @@ async fn call(
     let app = test::init_service(
         App::new()
             .app_data(env.state.clone())
-            .configure(public_config)
+            .app_data(crate::common::password_check::password_check().await)
             .service(web::scope("/api").wrap(JwtMiddleware).configure(config)),
     )
     .await;

@@ -5,11 +5,11 @@
 //! The functions ship with Database #166: `TEST_DB_VERSION` (`.cargo/config.toml`) pins an image
 //! that has them.
 
+use crate::common::sessions::CreateSessionQueryView;
 use crate::common::{get_pool, get_raw_pool, users::create_user, users::unique_marker};
 use actix_web::{http::StatusCode, test, web, App};
-use core_api::database::sessions::create_session::CreateSessionQueryView;
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use core_api::session_jwt::{generate_session_jwt, user_role_name};
 use mairie360_api_lib::test_setup::queries_setup::ADMIN_ID;
 use mairie360_api_lib::test_setup::redis_setup::{
@@ -34,15 +34,12 @@ static INIT: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
 macro_rules! init_app {
     ($state:expr) => {
         test::init_service(
-            App::new()
-                .app_data($state.clone())
-                .configure(public_config)
-                .service(
-                    web::scope("/api")
-                        .wrap(actix_web::middleware::from_fn(session_guard))
-                        .wrap(JwtMiddleware)
-                        .configure(config),
-                ),
+            App::new().app_data($state.clone()).service(
+                web::scope("/api")
+                    .wrap(actix_web::middleware::from_fn(session_guard))
+                    .wrap(JwtMiddleware)
+                    .configure(config),
+            ),
         )
         .await
     };
@@ -60,7 +57,8 @@ async fn env() -> Env {
     std::sync::LazyLock::force(&INIT);
     let host = crate::common::own_db_url().await;
     let (node, redis) = start_redis_container().await;
-    let state = web::Data::new(AppState::new(redis.url.clone(), host.clone()).await);
+    let state =
+        web::Data::new(AppState::new(redis.url.clone(), crate::common::core_db_url().await).await);
     Env {
         _redis: Box::new(node),
         redis,
@@ -72,17 +70,16 @@ async fn env() -> Env {
 /// Opens a session for `user_id` as the login does; returns (session id, JWT).
 async fn open_session(state: &AppState, user_id: u64) -> (Uuid, String) {
     let session_id = Uuid::new_v4();
-    state
-        .get_smart_db()
-        .execute(CreateSessionQueryView::with_id(
-            session_id,
-            user_id,
-            &core_api::refresh_token::hash(&format!("erasure_{session_id}")),
-            "any_device",
-            std::net::IpAddr::from([0, 0, 0, 0]),
-        ))
-        .await
-        .unwrap();
+    CreateSessionQueryView::with_id(
+        session_id,
+        user_id,
+        &core_api::refresh_token::hash(&format!("erasure_{session_id}")),
+        "any_device",
+        std::net::IpAddr::from([0, 0, 0, 0]),
+    )
+    .open()
+    .await
+    .unwrap();
     let role = user_role_name(state, user_id).await.unwrap();
     (
         session_id,

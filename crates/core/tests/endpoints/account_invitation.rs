@@ -1,18 +1,19 @@
-//! Account invitation: creating an account through `POST /api/v1/admin/users/` sends Core's
-//! invitation e-mail (Resend template `account-invitation`), a link that sets the password through
-//! `POST /api/v1/auth/reset_password`.
+//! Account invitation: creating an account through `POST /api/v1/admin/users/` sends the
+//! invitation e-mail (Resend template `account-invitation`), a link to the password page of the
+//! login front. The authentication API consumes its token and sets the password.
 
+use crate::common::core_db_url;
 use crate::common::fake_resend::{self, FailingGuard, TEST_PUBLIC_URL};
+use crate::common::sessions::CreateSessionQueryView;
 use crate::common::users::unique_marker;
 use actix_web::{http::StatusCode, test, web, App};
-use core_api::database::sessions::create_session::CreateSessionQueryView;
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use core_api::session_jwt::{generate_session_jwt, user_role_name};
 use mairie360_api_lib::test_setup::queries_setup::ADMIN_ID;
 use mairie360_api_lib::test_setup::redis_setup::start_redis_container;
 use mairie360_api_lib::{security::JwtMiddleware, state::AppState};
-use serde_json::{json, Value};
+use serde_json::json;
 use serial_test::serial;
 use uuid::Uuid;
 
@@ -29,7 +30,6 @@ macro_rules! init_app {
             App::new()
                 .app_data($state.clone())
                 .app_data(fake_resend::account_emails())
-                .configure(public_config)
                 .service(
                     web::scope("/api")
                         .wrap(actix_web::middleware::from_fn(session_guard))
@@ -44,17 +44,16 @@ macro_rules! init_app {
 async fn admin_jwt(state: &AppState) -> String {
     let admin = u64::try_from(*ADMIN_ID.get().unwrap()).unwrap();
     let session_id = Uuid::new_v4();
-    state
-        .get_smart_db()
-        .execute(CreateSessionQueryView::with_id(
-            session_id,
-            admin,
-            &core_api::refresh_token::hash(&format!("invitation_{session_id}")),
-            "any_device",
-            std::net::IpAddr::from([0, 0, 0, 0]),
-        ))
-        .await
-        .unwrap();
+    CreateSessionQueryView::with_id(
+        session_id,
+        admin,
+        &core_api::refresh_token::hash(&format!("invitation_{session_id}")),
+        "any_device",
+        std::net::IpAddr::from([0, 0, 0, 0]),
+    )
+    .open()
+    .await
+    .unwrap();
     let role = user_role_name(state, admin).await.unwrap();
     generate_session_jwt(admin, session_id, &role).unwrap()
 }
@@ -79,15 +78,14 @@ macro_rules! create_account {
     }};
 }
 
-/// An administrator creates an account: Core e-mails the invitation, and its link sets the
-/// password and opens a session; the link works once.
+/// An administrator creates an account: this API e-mails the invitation, whose link carries a
+/// one-time token stored for the authentication API, which sets the password.
 #[tokio::test]
 #[serial(fake_resend)]
-async fn the_invitation_link_sets_the_password_once() {
+async fn the_created_account_is_e_mailed_its_invitation_link() {
     std::sync::LazyLock::force(&INIT);
-    let host = crate::common::own_db_url().await;
     let (_redis, redis) = start_redis_container().await;
-    let state = web::Data::new(AppState::new(redis.url.clone(), host).await);
+    let state = web::Data::new(AppState::new(redis.url.clone(), core_db_url().await).await);
     let app = init_app!(state);
     let jwt = admin_jwt(&state).await;
     let email = invited_email(&unique_marker("invite"));
@@ -109,49 +107,24 @@ async fn the_invitation_link_sets_the_password_once() {
         format!("{TEST_PUBLIC_URL}/reset-password?token={token}")
     );
 
-    let set_password = |token: String| {
-        test::TestRequest::post()
-            .uri("/api/v1/auth/reset_password")
-            .set_json(json!({
-                "token": token,
-                "new_password": "Chosen!Pass456",
-                "device_info": "test"
-            }))
-            .to_request()
-    };
-    let resp = test::call_service(&app, set_password(token.clone())).await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body: Value = test::read_body_json(resp).await;
-    assert!(body["refresh_token"]
-        .as_str()
-        .is_some_and(|t| !t.is_empty()));
-
-    let resp = test::call_service(&app, set_password(token)).await;
-    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "used link");
-
-    let login = test::TestRequest::post()
-        .uri("/api/v1/auth/login")
-        .set_json(json!({
-            "email": email,
-            "password": "Chosen!Pass456",
-            "device_info": "test"
-        }))
-        .to_request();
-    assert_eq!(
-        test::call_service(&app, login).await.status(),
-        StatusCode::OK
-    );
+    // The token names the invited address, where the password route of the authentication API
+    // reads it.
+    let invited: Option<String> = state
+        .get_redis()
+        .secure_get(&format!("{token}/forgot_password_email"))
+        .await
+        .unwrap();
+    assert_eq!(invited.as_deref(), Some(email.as_str()));
 }
 
 /// A pending invitation must not silence a later "forgot password" of the same address: only the
 /// `token -> e-mail` mapping is stored, not the per-address key that request checks.
 #[tokio::test]
 #[serial(fake_resend)]
-async fn a_pending_invitation_does_not_block_forgot_password() {
+async fn a_pending_invitation_leaves_no_per_address_key() {
     std::sync::LazyLock::force(&INIT);
-    let host = crate::common::own_db_url().await;
     let (_redis, redis) = start_redis_container().await;
-    let state = web::Data::new(AppState::new(redis.url.clone(), host).await);
+    let state = web::Data::new(AppState::new(redis.url.clone(), core_db_url().await).await);
     let app = init_app!(state);
     let jwt = admin_jwt(&state).await;
     let email = invited_email(&unique_marker("invite_forgot"));
@@ -166,18 +139,6 @@ async fn a_pending_invitation_does_not_block_forgot_password() {
         .await
         .unwrap();
     assert!(pending.is_none(), "the invitation left a per-address key");
-
-    let forgot = test::TestRequest::post()
-        .uri("/api/v1/auth/forgot_password")
-        .set_json(json!({ "email": email }))
-        .to_request();
-    assert_eq!(
-        test::call_service(&app, forgot).await.status(),
-        StatusCode::OK
-    );
-    let sent = fake_resend::sent_to(&email);
-    assert_eq!(sent.len(), 2, "invitation then reset: {sent:?}");
-    assert_eq!(sent[1]["template"]["id"], "account-password-reset");
 }
 
 /// A refused e-mail never undoes the account: it is created, and no unsent token is left behind.
@@ -185,9 +146,8 @@ async fn a_pending_invitation_does_not_block_forgot_password() {
 #[serial(fake_resend)]
 async fn a_failed_invitation_keeps_the_account() {
     std::sync::LazyLock::force(&INIT);
-    let host = crate::common::own_db_url().await;
     let (_redis, redis) = start_redis_container().await;
-    let state = web::Data::new(AppState::new(redis.url.clone(), host).await);
+    let state = web::Data::new(AppState::new(redis.url.clone(), core_db_url().await).await);
     let app = init_app!(state);
     let jwt = admin_jwt(&state).await;
     let email = invited_email(&unique_marker("invite_fail"));

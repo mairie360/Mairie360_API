@@ -57,9 +57,10 @@ async fn main() -> std::io::Result<()> {
     // Every module runs on the state of the server: one Postgres role, one pool.
     let modules = ModuleStates::from_state(&data, &redis_url);
     let modules_data = web::Data::new(modules.clone());
-    // The Core module only adds its own
-    // configuration to the application, and starts its background sweep.
-    let core = core_api::CoreModule::start(&data).map_err(|error| {
+    // The Core module only adds its own configuration to the application: it refuses to start
+    // without the URL and the service secret of the authentication API, which checks the
+    // passwords for it.
+    let core = core_api::CoreModule::start().map_err(|error| {
         tracing::error!("Core module: {error}");
         std::io::Error::other(error)
     })?;
@@ -105,8 +106,6 @@ async fn main() -> std::io::Result<()> {
             .service(health::ready)
             // 3. Endpoints protected by the JWT, then limited per user (`wrap` order: the last one
             //    runs first, so the token is checked before the budget).
-            // The routes under `/api` that need no JWT (the session refresh), before the scope.
-            .configure(core_api::endpoints::public_config)
             .service(
                 web::scope("/api")
                     .wrap(from_fn(route_rate_limit))

@@ -39,7 +39,8 @@ pub fn unique_marker(prefix: &str) -> String {
     format!("{prefix}{suffix}")
 }
 
-/// Archives `user_id` through the soft-delete view, as `DELETE /api/v1/admin/users/{id}` does.
+/// Archives `user_id` through the soft-delete view. `raw` is a superuser pool of the fixtures: the
+/// role of this API holds no `DELETE` on the view.
 pub async fn archive_user(raw: &PgPool, user_id: i32) {
     sqlx::query("DELETE FROM v_users_active WHERE id = $1")
         .bind(user_id)

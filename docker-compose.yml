@@ -12,15 +12,17 @@ x-common-env: &common-env
   REDIS_URL: redis://redis:6379
   DB_TYPE: postgres
   DB_NAME: mairie_360_database
-  # The server and each module connect with a role of their own, like in staging/prod: a query
-  # outside the grants of a module fails here. The superuser stays for postgres, liquibase and the
-  # seeder.
+  # The API connects with its one role, `mairie360_api`, like in staging/prod: a query outside its
+  # grants fails here. The superuser stays for postgres, liquibase and the seeder.
   DB_USER: mairie360_api
   DB_HOST: postgres
   DB_PASSWORD: mairie360-api-password
-  # Core module: it signs the session tokens (the key pair of the run, see test_secrets.sh), seals
-  # the second-factor secrets, and sends its e-mails through a fake Resend (WireMock).
-  JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?JWT_PRIVATE_KEY must be set, run `source ./test_secrets.sh` first}
+  # Core module: it seals the second-factor secrets, sends its e-mails through a fake Resend
+  # (WireMock) and asks the authentication API of the stack (`auth`) whether a password is the
+  # current one, with the service secret both hold (test_secrets.sh). It signs no token: the
+  # private key of the run goes to `auth` alone.
+  AUTH_API_URL: http://auth:3000
+  INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN must be set, run `source ./test_secrets.sh` first}
   TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?TOTP_ENCRYPTION_KEY must be set, run `source ./test_secrets.sh` first}
   WEBAUTHN_RP_ID: "localhost"
   WEBAUTHN_RP_ORIGIN: "http://localhost"
@@ -87,6 +89,7 @@ services:
       update
       -Dallow_template_admin=true
       -Dmairie360_api_password=mairie360-api-password
+      -Dauth_api_password=auth-api-password
     networks:
       - backend
 
@@ -120,6 +123,60 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  # The authentication API, as published: it serves `/api/v1/auth/*` and the session refresh, and
+  # answers the API on its internal routes (`/internal/v1`). Same Postgres (under its own role,
+  # `auth_api`) and same Redis as the API, without a key prefix on either side, so the tokens one
+  # writes are read by the other. It alone holds the private key of the session tokens; the
+  # second-factor key and the WebAuthn relying party are those of the API.
+  auth:
+    image: ghcr.io/mairie360/auth-api:${UPSTREAM_TAG:-dev}
+    pull_policy: ${UPSTREAM_PULL_POLICY:-always}
+    restart: always
+    ports:
+      - "3007:3000"
+    networks:
+      - backend
+    environment:
+      HOST: "0.0.0.0"
+      PORT: 3000
+      REDIS_URL: redis://redis:6379
+      DB_TYPE: postgres
+      DB_NAME: mairie_360_database
+      DB_USER: auth_api
+      DB_HOST: postgres
+      DB_PASSWORD: auth-api-password
+      DB_PORT: 5432
+      PUBLIC_URL: http://api.development.mairie360.fr
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?JWT_PRIVATE_KEY must be set, run `source ./test_secrets.sh` first}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?JWT_PUBLIC_KEY must be set, run `source ./test_secrets.sh` first}
+      JWT_TIMEOUT: 3600
+      TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?TOTP_ENCRYPTION_KEY must be set, run `source ./test_secrets.sh` first}
+      WEBAUTHN_RP_ID: "localhost"
+      WEBAUTHN_RP_ORIGIN: "http://localhost"
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN must be set, run `source ./test_secrets.sh` first}
+      RESEND_API_KEY: "re_fake_local"
+      RESEND_BASE_URL: "http://fake-resend:8080"
+      EMAIL_DOMAIN: "mairie360.local"
+      EMAIL_SENDER_NAME: "Mairie 360 (dev)"
+    depends_on:
+      liquibase:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # That image is distroless too: this sidecar polls its /ready and the API waits for it to
+  # complete, since it cannot check a password without the authentication API.
+  auth-ready:
+    image: curlimages/curl:latest@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    depends_on:
+      auth:
+        condition: service_started
+    command: >
+      sh -c 'until curl -fsS http://auth:3000/ready >/dev/null; do
+      echo "waiting for auth..."; sleep 2; done; echo "auth ready"'
+    networks:
+      - backend
 
   mairie360:
     container_name: mairie360_api-developpement
@@ -157,6 +214,8 @@ services:
       # `docker compose up --watch` (a fresh pair, and `sign_jwt <sub> <role> <ttl>` to sign a token).
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?JWT_PUBLIC_KEY must be set, run `source ./test_secrets.sh` first}
     depends_on:
+      auth-ready:
+        condition: service_completed_successfully
       liquibase:
         condition: service_completed_successfully
       redis:
@@ -183,8 +242,8 @@ services:
     extra_hosts:
       - "api.development.mairie360.fr:127.0.0.1"
 
-  # Fake Resend (WireMock): the Core module sends its e-mails here; its journal is what the
-  # collection reads the links from.
+  # Fake Resend (WireMock): the Core module and the authentication API send their e-mails here;
+  # its journal is what the runners read the links from.
   fake-resend:
     image: wiremock/wiremock:3.13.2@sha256:0d4ecb3e4dc8213fd7a4d37d6a78f6e6b553a6d2e15bd51b0999781282ac61b3
     restart: always

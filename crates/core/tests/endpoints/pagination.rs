@@ -4,8 +4,8 @@ use crate::common::{
     core_db_url, get_pool, get_raw_pool, users::create_user, users::unique_marker,
 };
 use actix_web::{http::StatusCode, test, web, App};
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use mairie360_api_lib::jwt_manager::generate_jwt;
 use mairie360_api_lib::{security::JwtMiddleware, state::AppState};
 use serde_json::Value;
@@ -24,15 +24,12 @@ async fn session_history_and_group_members_are_paginated() {
     let pool = get_pool().await;
     let raw = get_raw_pool(host.clone()).await;
     let app = test::init_service(
-        App::new()
-            .app_data(state.clone())
-            .configure(public_config)
-            .service(
-                web::scope("/api")
-                    .wrap(actix_web::middleware::from_fn(session_guard))
-                    .wrap(JwtMiddleware)
-                    .configure(config),
-            ),
+        App::new().app_data(state.clone()).service(
+            web::scope("/api")
+                .wrap(actix_web::middleware::from_fn(session_guard))
+                .wrap(JwtMiddleware)
+                .configure(config),
+        ),
     )
     .await;
     let user = create_user(&pool, "Paged", &unique_marker("page")).await;
@@ -109,15 +106,12 @@ async fn directory_and_group_members_refuse_out_of_range_pages() {
     std::sync::LazyLock::force(&INIT);
     let state = web::Data::new(AppState::new(String::new(), core_db_url().await).await);
     let app = test::init_service(
-        App::new()
-            .app_data(state.clone())
-            .configure(public_config)
-            .service(
-                web::scope("/api")
-                    .wrap(actix_web::middleware::from_fn(session_guard))
-                    .wrap(JwtMiddleware)
-                    .configure(config),
-            ),
+        App::new().app_data(state.clone()).service(
+            web::scope("/api")
+                .wrap(actix_web::middleware::from_fn(session_guard))
+                .wrap(JwtMiddleware)
+                .configure(config),
+        ),
     )
     .await;
     // An administrator: the bounds are checked for a caller the directory policy lets through.

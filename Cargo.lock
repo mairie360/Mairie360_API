@@ -1119,6 +1119,7 @@ dependencies = [
  "phonenumber",
  "rand 0.10.4",
  "redis",
+ "reqwest 0.13.5",
  "serde",
  "serde_cbor_2",
  "serde_json",

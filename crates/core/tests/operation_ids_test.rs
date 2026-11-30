@@ -1,7 +1,8 @@
 //! MAIR-692: the generated clients (`@mairie360/core-api-openapi`) name their functions after the
 //! `operationId`, which utoipa takes from the handler name. Two handlers named `logout` made orval
 //! rename `POST /api/v1/sessions/logout` to `logout2` and give `logout` to the new route, so a
-//! consumer calling `logout()` silently hit another operation.
+//! consumer calling `logout()` silently hit another operation. The logout by refresh token now
+//! belongs to the authentication API; the name of the one that stays here must not move.
 
 use core_api::endpoints::swagger::ApiDoc;
 use std::collections::HashMap;
@@ -41,8 +42,4 @@ fn mair_692_existing_logout_keeps_its_client_name() {
         .map(|(key, op)| (op, key))
         .collect();
     assert_eq!(by_operation["POST /api/v1/sessions/logout"], "logout");
-    assert_eq!(
-        by_operation["POST /api/v1/auth/logout"],
-        "logoutwithrefreshtoken"
-    );
 }

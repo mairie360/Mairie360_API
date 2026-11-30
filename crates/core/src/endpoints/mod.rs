@@ -34,8 +34,3 @@ pub fn config(cfg: &mut web::ServiceConfig) {
 pub fn mount(cfg: &mut web::ServiceConfig) {
     v1::mount(cfg);
 }
-
-/// Routes under `/api` reachable without a valid JWT, to register before the `/api` scope.
-pub fn public_config(cfg: &mut web::ServiceConfig) {
-    cfg.configure(v1::sessions::public_config);
-}

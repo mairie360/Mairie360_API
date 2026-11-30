@@ -110,21 +110,14 @@ async fn mair_1239_every_module_answers_as_the_single_role_of_the_api() {
     }
 }
 
-/// The modules that take no state of their own read the state of the server, on the same role.
+/// A module mounted without a state of its own reads the state of the server, on the same role.
+/// The list of the chats too: while the modules had a role each, the role of the server was
+/// refused the chat tables and that list answered `500` without the state of its module.
 #[actix_web::test]
 async fn mair_1239_a_module_without_a_state_of_its_own_runs_on_the_server_state() {
-    assert_eq!(get(PROJECTS, API_DB_ROLE, None).await, StatusCode::OK);
-    assert_eq!(get(CALENDAR, API_DB_ROLE, None).await, StatusCode::OK);
-}
-
-/// The Message module also needs its realtime state: without the module's states its handlers find
-/// none in the application and answer `500`.
-#[actix_web::test]
-async fn mair_1233_the_message_module_needs_its_own_states() {
-    assert_eq!(
-        get(CHATS, API_DB_ROLE, None).await,
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
+    for uri in [PROJECTS, CALENDAR, CHATS] {
+        assert_eq!(get(uri, API_DB_ROLE, None).await, StatusCode::OK, "{uri}");
+    }
 }
 
 /// The business tables are closed to the role of the authentication API: a server connected with
@@ -279,7 +272,8 @@ async fn global_search(
     bearer: bool,
 ) -> (StatusCode, serde_json::Value) {
     set_jwt_env();
-    let server_state = AppState::new(UNREACHABLE_REDIS.to_owned(), api_db_url().await).await;
+    let server_state =
+        AppState::new(UNREACHABLE_REDIS.to_owned(), common::api_db_url().await).await;
     let token = admin_token().await;
     let app = test::init_service(
         App::new()
@@ -309,11 +303,11 @@ async fn global_search(
     }
 }
 
-/// The global search asks every module, each on its own role, and answers one list of the shared
-/// shape, bounded by `limit`.
+/// The global search asks every module, on the single role of the API, and answers one list of the
+/// shared shape, bounded by `limit`.
 #[actix_web::test]
 async fn mair_1233_the_global_search_merges_every_module() {
-    let (status, body) = global_search("?q=te&limit=20", own_roles().await, true).await;
+    let (status, body) = global_search("?q=te&limit=20", modules_as(API_DB_ROLE).await, true).await;
     assert_eq!(status, StatusCode::OK);
     let items = body["items"].as_array().expect("items");
     assert!(items.len() <= 20);
@@ -323,7 +317,7 @@ async fn mair_1233_the_global_search_merges_every_module() {
         }
     }
 
-    let (status, body) = global_search("?q=te&limit=1", own_roles().await, true).await;
+    let (status, body) = global_search("?q=te&limit=1", modules_as(API_DB_ROLE).await, true).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body["items"].as_array().expect("items").len() <= 1);
 }
@@ -332,10 +326,10 @@ async fn mair_1233_the_global_search_merges_every_module() {
 #[actix_web::test]
 async fn mair_1233_the_global_search_refuses_a_bad_query_and_a_missing_token() {
     for query in ["", "?q=a", "?q=ecole&limit=21", "?q=ecole&limit=many"] {
-        let (status, _) = global_search(query, own_roles().await, true).await;
+        let (status, _) = global_search(query, modules_as(API_DB_ROLE).await, true).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
     }
-    let (status, _) = global_search("?q=ecole", own_roles().await, false).await;
+    let (status, _) = global_search("?q=ecole", modules_as(API_DB_ROLE).await, false).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
@@ -343,12 +337,12 @@ async fn mair_1233_the_global_search_refuses_a_bad_query_and_a_missing_token() {
 /// answer and the failing module is named: the list is partial, and says so.
 #[actix_web::test]
 async fn mair_1233_the_global_search_names_a_module_that_cannot_search() {
-    let (status, body) = global_search("?q=te&limit=20", own_roles().await, true).await;
+    let (status, body) = global_search("?q=te&limit=20", modules_as(API_DB_ROLE).await, true).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["failed_modules"], serde_json::json!([]));
 
-    let mut modules = own_roles().await;
-    modules.project = state_as("calendar_api").await;
+    let mut modules = modules_as(API_DB_ROLE).await;
+    modules.project = state_as(AUTHENTICATION_DB_ROLE).await;
     let (status, body) = global_search("?q=te&limit=20", modules, true).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["failed_modules"], serde_json::json!(["project"]));

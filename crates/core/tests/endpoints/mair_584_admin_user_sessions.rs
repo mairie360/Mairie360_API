@@ -2,12 +2,12 @@
 //! every session of a user, suspends and reactivates an account, and the admin list tells how
 //! many sessions a user has open, their last sign-in and their second factor.
 
+use crate::common::sessions::CreateSessionQueryView;
 use crate::common::{core_db_url, get_raw_pool};
 use actix_web::{http::StatusCode, test, web, App};
 use base64::{engine::general_purpose, Engine as _};
-use core_api::database::sessions::create_session::CreateSessionQueryView;
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use core_api::second_factor::SecretCipher;
 use core_api::session_jwt::generate_session_jwt;
 use mairie360_api_lib::jwt_manager::is_session_revoked;
@@ -31,7 +31,6 @@ macro_rules! init_app {
             App::new()
                 .app_data($state.clone())
                 .app_data($cipher.clone())
-                .configure(public_config)
                 .service(
                     web::scope("/api")
                         .wrap(actix_web::middleware::from_fn(session_guard))
@@ -98,26 +97,25 @@ async fn create_account(raw: &PgPool) -> (u64, String) {
     (u64::try_from(id).unwrap(), email)
 }
 
-/// Opens a session for `user_id` as the login does; returns `(session id, Authorization header)`.
-async fn open_session(state: &AppState, user_id: u64) -> (Uuid, (&'static str, String)) {
+/// Opens a session for `user_id` as the sign-in does; returns `(session id, Authorization header)`.
+async fn open_session(user_id: u64) -> (Uuid, (&'static str, String)) {
     let session_id = Uuid::new_v4();
-    state
-        .get_smart_db()
-        .execute(CreateSessionQueryView::with_id(
-            session_id,
-            user_id,
-            &core_api::refresh_token::hash(&format!("mair584_{}", Uuid::new_v4())),
-            "Firefox 140 sur Linux",
-            std::net::IpAddr::from([203, 0, 113, 24]),
-        ))
-        .await
-        .unwrap();
+    CreateSessionQueryView::with_id(
+        session_id,
+        user_id,
+        &core_api::refresh_token::hash(&format!("mair584_{}", Uuid::new_v4())),
+        "Firefox 140 sur Linux",
+        std::net::IpAddr::from([203, 0, 113, 24]),
+    )
+    .open()
+    .await
+    .unwrap();
     let jwt = generate_session_jwt(user_id, session_id, "").unwrap();
     (session_id, ("Authorization", format!("Bearer {jwt}")))
 }
 
-async fn admin(state: &AppState) -> (&'static str, String) {
-    open_session(state, u64::try_from(*ADMIN_ID.get().unwrap()).unwrap())
+async fn admin() -> (&'static str, String) {
+    open_session(u64::try_from(*ADMIN_ID.get().unwrap()).unwrap())
         .await
         .1
 }
@@ -126,14 +124,6 @@ fn me(auth: &(&'static str, String)) -> test::TestRequest {
     test::TestRequest::get()
         .uri("/api/v1/user/me/")
         .insert_header(auth.clone())
-}
-
-fn login(email: &str) -> test::TestRequest {
-    test::TestRequest::post()
-        .uri("/api/v1/auth/login")
-        .set_json(json!({
-            "email": email, "password": PASSWORD, "device_info": "test"
-        }))
 }
 
 /// The row of `email` in the admin list.
@@ -154,7 +144,7 @@ macro_rules! listed {
 async fn mair_584_the_admin_list_counts_the_active_sessions_and_the_last_sign_in() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let admin = admin(&env.state).await;
+    let admin = admin().await;
     let (id, email) = create_account(&env.raw).await;
 
     let row = listed!(app, admin, email);
@@ -165,8 +155,8 @@ async fn mair_584_the_admin_list_counts_the_active_sessions_and_the_last_sign_in
         json!({ "methods": [], "last_verified_at": null })
     );
 
-    let (first, _) = open_session(&env.state, id).await;
-    open_session(&env.state, id).await;
+    let (first, _) = open_session(id).await;
+    open_session(id).await;
     sqlx::query("UPDATE sessions SET revoked_at = now() WHERE id = $1")
         .bind(first)
         .execute(&env.raw)
@@ -202,10 +192,10 @@ async fn mair_584_the_admin_list_counts_the_active_sessions_and_the_last_sign_in
 async fn mair_584_an_administrator_closes_one_session_of_a_user() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let admin = admin(&env.state).await;
+    let admin = admin().await;
     let (id, _) = create_account(&env.raw).await;
-    let (closed, closed_auth) = open_session(&env.state, id).await;
-    let (_, kept_auth) = open_session(&env.state, id).await;
+    let (closed, closed_auth) = open_session(id).await;
+    let (_, kept_auth) = open_session(id).await;
 
     let uri = format!("/api/v1/admin/users/{id}/sessions/{closed}");
     let (status, ..) = call!(
@@ -278,10 +268,10 @@ async fn mair_584_an_administrator_closes_one_session_of_a_user() {
 async fn mair_584_an_administrator_closes_every_session_of_a_user() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let admin = admin(&env.state).await;
+    let admin = admin().await;
     let (id, email) = create_account(&env.raw).await;
-    let (first, first_auth) = open_session(&env.state, id).await;
-    let (second, second_auth) = open_session(&env.state, id).await;
+    let (first, first_auth) = open_session(id).await;
+    let (second, second_auth) = open_session(id).await;
 
     let uri = format!("/api/v1/admin/users/{id}/sessions");
     let (status, ..) = call!(
@@ -300,7 +290,7 @@ async fn mair_584_an_administrator_closes_every_session_of_a_user() {
     }
     assert_eq!(listed!(app, admin, email)["active_sessions"], 0);
 
-    // Idempotent; the account can sign in again; unknown user is a 404.
+    // Idempotent; a session opened afterwards is accepted; unknown user is a 404.
     let (status, ..) = call!(
         app,
         test::TestRequest::delete()
@@ -308,7 +298,8 @@ async fn mair_584_an_administrator_closes_every_session_of_a_user() {
             .insert_header(admin.clone())
     );
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(call!(app, login(&email)).0, StatusCode::OK);
+    let (_, again) = open_session(id).await;
+    assert_eq!(call!(app, me(&again)).0, StatusCode::OK);
     let (status, ..) = call!(
         app,
         test::TestRequest::delete()
@@ -319,12 +310,12 @@ async fn mair_584_an_administrator_closes_every_session_of_a_user() {
 }
 
 #[actix_web::test]
-async fn mair_904_a_suspended_account_loses_its_sessions_and_cannot_sign_in_until_reactivated() {
+async fn mair_904_a_suspended_account_loses_its_sessions_until_it_is_reactivated() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let admin = admin(&env.state).await;
+    let admin = admin().await;
     let (id, email) = create_account(&env.raw).await;
-    let (sid, auth) = open_session(&env.state, id).await;
+    let (sid, auth) = open_session(id).await;
 
     let suspend = format!("/api/v1/admin/users/{id}/suspend");
     let (status, ..) = call!(
@@ -338,7 +329,6 @@ async fn mair_904_a_suspended_account_loses_its_sessions_and_cannot_sign_in_unti
     assert!(is_session_revoked(env.state.get_redis(), &sid.to_string())
         .await
         .unwrap());
-    assert_eq!(call!(app, login(&email)).0, StatusCode::UNAUTHORIZED);
     let row = listed!(app, admin, email);
     assert_eq!(
         (row["status"].clone(), row["active_sessions"].clone()),
@@ -365,7 +355,8 @@ async fn mair_904_a_suspended_account_loses_its_sessions_and_cannot_sign_in_unti
     );
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(listed!(app, admin, email)["status"], "offline");
-    assert_eq!(call!(app, login(&email)).0, StatusCode::OK);
+    let (_, again) = open_session(id).await;
+    assert_eq!(call!(app, me(&again)).0, StatusCode::OK);
     // Reactivating an account that is not suspended changes nothing.
     let (status, ..) = call!(
         app,
@@ -381,7 +372,7 @@ async fn mair_904_suspension_refusals() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
     let admin_id = u64::try_from(*ADMIN_ID.get().unwrap()).unwrap();
-    let admin = admin(&env.state).await;
+    let admin = admin().await;
 
     // Own account: 409, the administrator stays active.
     let (status, _, text) = call!(
@@ -418,7 +409,7 @@ async fn mair_904_suspension_refusals() {
 
     // A plain user cannot suspend anyone.
     let (id, _) = create_account(&env.raw).await;
-    let (_, plain) = open_session(&env.state, id).await;
+    let (_, plain) = open_session(id).await;
     let (status, ..) = call!(
         app,
         test::TestRequest::post()
@@ -432,7 +423,7 @@ async fn mair_904_suspension_refusals() {
 async fn mair_904_a_suspended_administrator_loses_the_administration() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let admin = admin(&env.state).await;
+    let admin = admin().await;
     let (id, _) = create_account(&env.raw).await;
     sqlx::query(
         "UPDATE user_roles SET role_id = (SELECT id FROM roles WHERE name = 'Admin') WHERE user_id = $1",
@@ -451,7 +442,7 @@ async fn mair_904_a_suspended_administrator_loses_the_administration() {
     // Even with a session opened behind Core's back, the account is refused: since MAIR-772 the JWT
     // middleware asks `session_state()`, which reads a session of a suspended account as inactive (401)
     // before the administration guard would answer 403.
-    let (_, auth) = open_session(&env.state, id).await;
+    let (_, auth) = open_session(id).await;
     let (status, ..) = call!(
         app,
         test::TestRequest::get()
@@ -465,7 +456,7 @@ async fn mair_904_a_suspended_administrator_loses_the_administration() {
 async fn mair_904_the_admin_list_filters_by_account_status_and_refuses_unknown_filters() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let admin = admin(&env.state).await;
+    let admin = admin().await;
     let (id, email) = create_account(&env.raw).await;
     let (status, ..) = call!(
         app,

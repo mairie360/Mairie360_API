@@ -1,13 +1,12 @@
 //! MAIR-264: every revocation path publishes `revoked:<sid>` to Redis with a TTL, so that the
 //! other APIs refuse the JWTs of the session too.
 
+use crate::common::sessions::CreateSessionQueryView;
 use crate::common::{core_db_url, get_pool, users::create_user, users::unique_marker};
 use actix_web::{http::StatusCode, test, web, App};
-use core_api::database::sessions::create_session::CreateSessionQueryView;
 use core_api::database::sessions::get_active_session_ids::GetActiveSessionIdsQueryView;
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::v1::sessions::REFRESH_PATH;
-use core_api::endpoints::{config, public_config};
 use core_api::session_jwt::generate_session_jwt;
 use core_api::session_revocation::{
     publish_revoked_sessions, revoked_session_key, REVOKED_SESSION_KEY_PREFIX,
@@ -33,15 +32,12 @@ static INIT: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
 macro_rules! init_app {
     ($state:expr) => {
         test::init_service(
-            App::new()
-                .app_data($state.clone())
-                .configure(public_config)
-                .service(
-                    web::scope("/api")
-                        .wrap(actix_web::middleware::from_fn(session_guard))
-                        .wrap(JwtMiddleware)
-                        .configure(config),
-                ),
+            App::new().app_data($state.clone()).service(
+                web::scope("/api")
+                    .wrap(actix_web::middleware::from_fn(session_guard))
+                    .wrap(JwtMiddleware)
+                    .configure(config),
+            ),
         )
         .await
     };
@@ -77,21 +73,20 @@ async fn env() -> Env {
     }
 }
 
-/// Opens a session for `user_id` as the login does; returns (session id, JWT, refresh token).
-async fn open_session(state: &AppState, user_id: u64) -> (Uuid, String, String) {
+/// Opens a session for `user_id` as the sign-in does; returns (session id, JWT, refresh token).
+async fn open_session(user_id: u64) -> (Uuid, String, String) {
     let session_id = Uuid::new_v4();
     let refresh_token = format!("revocation_{}", Uuid::new_v4());
-    state
-        .get_smart_db()
-        .execute(CreateSessionQueryView::with_id(
-            session_id,
-            user_id,
-            &core_api::refresh_token::hash(&refresh_token),
-            "any_device",
-            std::net::IpAddr::from([0, 0, 0, 0]),
-        ))
-        .await
-        .unwrap();
+    CreateSessionQueryView::with_id(
+        session_id,
+        user_id,
+        &core_api::refresh_token::hash(&refresh_token),
+        "any_device",
+        std::net::IpAddr::from([0, 0, 0, 0]),
+    )
+    .open()
+    .await
+    .unwrap();
     (
         session_id,
         generate_session_jwt(user_id, session_id, "").unwrap(),
@@ -135,7 +130,7 @@ async fn logout_publishes_the_session() {
     let env = env().await;
     let app = init_app!(env.state);
     let user = fresh_user("Logout").await;
-    let (sid, jwt, _) = open_session(&env.state, user).await;
+    let (sid, jwt, _) = open_session(user).await;
 
     let req = test::TestRequest::post()
         .uri("/api/v1/sessions/logout")
@@ -150,8 +145,8 @@ async fn sessions_revoke_publishes_the_session() {
     let env = env().await;
     let app = init_app!(env.state);
     let user = fresh_user("Revoke").await;
-    let (current, jwt, _) = open_session(&env.state, user).await;
-    let (other, _, other_refresh) = open_session(&env.state, user).await;
+    let (current, jwt, _) = open_session(user).await;
+    let (other, _, other_refresh) = open_session(user).await;
 
     let req = test::TestRequest::post()
         .uri("/api/v1/sessions/revoke")
@@ -168,10 +163,10 @@ async fn admin_password_reset_publishes_every_session() {
     let env = env().await;
     let app = init_app!(env.state);
     let user = fresh_user("AdminReset").await;
-    let (first, _, _) = open_session(&env.state, user).await;
-    let (second, _, _) = open_session(&env.state, user).await;
+    let (first, _, _) = open_session(user).await;
+    let (second, _, _) = open_session(user).await;
     let admin = u64::try_from(*ADMIN_ID.get().unwrap()).unwrap();
-    let (_, admin_jwt, _) = open_session(&env.state, admin).await;
+    let (_, admin_jwt, _) = open_session(admin).await;
 
     let req = test::TestRequest::patch()
         .uri(&format!("/api/v1/admin/users/{user}/password"))
@@ -195,17 +190,17 @@ async fn admin_password_reset_publishes_every_session() {
     );
 }
 
-/// MAIR-287: an account archived by an administrator can neither use its JWTs (in Core, and in
-/// the other APIs through the revocation list) nor log in again.
+/// MAIR-287: an account archived by an administrator can no longer use its JWTs (here, and in
+/// the other APIs through the revocation list) and keeps no open session.
 #[tokio::test]
 async fn admin_archiving_revokes_the_sessions_and_blocks_the_account() {
     let env = env().await;
     let app = init_app!(env.state);
     let user = fresh_user("Archived").await;
-    let (first, jwt, refresh_token) = open_session(&env.state, user).await;
-    let (second, _, _) = open_session(&env.state, user).await;
+    let (first, jwt, _) = open_session(user).await;
+    let (second, _, _) = open_session(user).await;
     let admin = u64::try_from(*ADMIN_ID.get().unwrap()).unwrap();
-    let (_, admin_jwt, _) = open_session(&env.state, admin).await;
+    let (_, admin_jwt, _) = open_session(admin).await;
     let me = || {
         test::TestRequest::get()
             .uri("/api/v1/user/me/")
@@ -231,90 +226,21 @@ async fn admin_archiving_revokes_the_sessions_and_blocks_the_account() {
         StatusCode::UNAUTHORIZED,
         "the JWT is refused after"
     );
-    let req = test::TestRequest::post()
-        .uri(REFRESH_PATH)
-        .set_json(json!({ "refresh_token": refresh_token }))
-        .to_request();
-    assert_eq!(
-        status!(app, req),
-        StatusCode::UNAUTHORIZED,
-        "no new JWT from the refresh token"
-    );
+    let raw = crate::common::get_raw_pool(env.host.clone()).await;
+    let open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sessions WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(i32::try_from(user).unwrap())
+    .fetch_one(&raw)
+    .await
+    .unwrap();
+    assert_eq!(open, 0, "no session is left for a refresh token to renew");
     let stored: bool = sqlx::query_scalar("SELECT is_archived FROM users WHERE id = $1")
         .bind(i32::try_from(user).unwrap())
-        .fetch_one(&crate::common::get_raw_pool(env.host.clone()).await)
+        .fetch_one(&raw)
         .await
         .unwrap();
     assert!(stored, "the account is archived, not deleted");
-}
-
-#[tokio::test]
-async fn forgot_password_reset_publishes_the_previous_sessions() {
-    let env = env().await;
-    let app = init_app!(env.state);
-    let user = fresh_user("ForgotReset").await;
-    let (previous, _, _) = open_session(&env.state, user).await;
-    let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
-        .bind(i32::try_from(user).unwrap())
-        .fetch_one(&crate::common::get_raw_pool(env.host.clone()).await)
-        .await
-        .unwrap();
-    let token = Uuid::new_v4().to_string();
-    let redis = env.state.get_redis();
-    redis
-        .set_ex(
-            &format!("{token}/forgot_password_email"),
-            email.as_str(),
-            900,
-        )
-        .await
-        .unwrap();
-    redis
-        .set_ex(
-            &format!("{email}/forgot_password_token"),
-            token.as_str(),
-            900,
-        )
-        .await
-        .unwrap();
-
-    let req = test::TestRequest::post()
-        .uri("/api/v1/auth/reset_password")
-        .set_json(json!({
-            "token": token,
-            "new_password": "a-brand-new-password",
-            "device_info": "test"
-        }))
-        .to_request();
-    let status = status!(app, req);
-    assert!(status.is_success(), "{status}");
-    assert_revoked(&env.redis, previous);
-}
-
-#[tokio::test]
-async fn force_change_password_publishes_the_previous_sessions() {
-    let env = env().await;
-    let app = init_app!(env.state);
-    let user = fresh_user("ForceChange").await;
-    let (previous, _, _) = open_session(&env.state, user).await;
-    let token = Uuid::new_v4().to_string();
-    env.state
-        .get_redis()
-        .set_ex(
-            &format!("{token}/first_connection_id"),
-            user.to_string().as_str(),
-            900,
-        )
-        .await
-        .unwrap();
-
-    let req = test::TestRequest::post()
-        .uri("/api/v1/auth/force_change_password")
-        .set_json(json!({ "token": token, "new_password": "a-brand-new-password" }))
-        .to_request();
-    let status = status!(app, req);
-    assert!(status.is_success(), "{status}");
-    assert_revoked(&env.redis, previous);
 }
 
 /// The admin deletion (`DELETE /api/v1/admin/users/{id}/`) reads the active sessions, deletes the
@@ -324,8 +250,8 @@ async fn force_change_password_publishes_the_previous_sessions() {
 async fn account_sessions_are_listed_and_published() {
     let env = env().await;
     let user = fresh_user("Archive").await;
-    let (first, _, _) = open_session(&env.state, user).await;
-    let (second, _, _) = open_session(&env.state, user).await;
+    let (first, _, _) = open_session(user).await;
+    let (second, _, _) = open_session(user).await;
 
     let mut sessions: Vec<Uuid> = env
         .state

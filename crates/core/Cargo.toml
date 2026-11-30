@@ -1,7 +1,8 @@
-# The Core module of the Mairie 360 API: users, sessions and authentication (session JWTs, second
-# factor, passkeys), roles, groups and resource access, and their administration.
-# A library plus the `invite_passwordless` operations binary: the server crate at the root of the
-# workspace builds `CoreModule`, mounts `endpoints::mount` and merges `endpoints::swagger::ApiDoc`.
+# The Core module of the Mairie 360 API: accounts, their sessions and their security settings
+# (second factor, passkeys), roles, groups and resource access, and their administration. Signing
+# in belongs to the authentication API.
+# A library: the server crate at the root of the workspace builds `CoreModule`, mounts
+# `endpoints::mount` and merges `endpoints::swagger::ApiDoc`.
 [package]
 name = "core_api"
 version = "0.1.0"
@@ -25,6 +26,7 @@ mairie360_api_lib = { version = "6.0.0", features = ["otel", "tracing-actix"] }
 percent-encoding = "2.3"
 phonenumber = "0.3.10"
 rand = "0.10"
+reqwest = { version = "0.13.4", features = ["json"] }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_cbor_2 = "0.13"
 serde_json = "1.0.140"

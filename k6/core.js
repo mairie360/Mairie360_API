@@ -1,26 +1,28 @@
 // k6 handlers of the Core module, composed by /load-test.js (see its header).
 //
-// Volume seed (init-perf.sql): 10 000 agents and 300 groups. The authentication flows run end to end
-// on throwaway accounts: the Admin creates the account, first sign-in (412), forced password change,
-// sign-in, refresh, revocation, and the password reset through the token the API e-mails to the fake
-// Resend (read from its request journal).
+// Volume seed (init-perf.sql): 10 000 agents and 300 groups. The handlers that need a session run
+// on throwaway accounts: the Admin creates the account here, then its first sign-in (412), forced
+// password change and sign-in go to the authentication API of the stack (`AUTH_URL`), which serves
+// the `/api/v1/auth/*` routes and the session refresh. Those calls are fixtures: the load of the
+// sign-in routes themselves is measured by the load test of the authentication API.
 // - reads and writes: every handler creates the accounts and rows it needs and deletes them;
 // - `exports` (coverage set): the GDPR exports, at a low fixed rate with their own budget;
 // - `policy` (coverage set): the second-factor policy and what depends on it, once, alone, after
-//   every other scenario (a mandatory second factor makes every sign-in answer 202);
-// - `login_rush`: the morning rush of password sign-ins on accounts created by `setup()`.
+//   every other scenario (a mandatory second factor makes every sign-in answer 202).
 import http from 'k6/http';
 import exec from 'k6/execution';
-import { check, fail, sleep } from 'k6';
+import { check, fail } from 'k6';
 import crypto from 'k6/crypto';
 import encoding from 'k6/encoding';
-import { PROFILE } from '/k6/common.js';
 
 const BASE_URL = (__ENV.BASE_URL || 'http://localhost:3000').replace(/\/+$/, '');
-const FAKE_RESEND_URL = (__ENV.FAKE_RESEND_URL || 'http://localhost:8025').replace(/\/+$/, '');
+// The authentication API of the stack: the fixtures sign their accounts in there.
+const AUTH_URL = (__ENV.AUTH_URL || 'http://localhost:3007').replace(/\/+$/, '');
+/** Routes the authentication API serves, not this API. */
+const isAuthPath = (path) => path.startsWith('/api/v1/auth/') || path.startsWith('/api/v1/sessions/refresh');
 
 // Admin JWT (sub=1, the Admin seeded by liquibase, role=admin) signed with the stack's random
-// Ed25519 key by stack_secrets.sh (MAIR-428, MAIR-680): no token is committed any more.
+// Ed25519 key by test_secrets.sh (MAIR-428, MAIR-680): no token is committed any more.
 const TOKEN = __ENV.JWT;
 if (!TOKEN) {
   throw new Error('JWT is not set: run performance_test.sh, which signs the admin token.');
@@ -36,15 +38,9 @@ const DEVICE = 'k6 load test';
 
 // p(95) latency budget of each family of operations, in ms (reference machine).
 const WRITE_BUDGET_MS = 500;
-const LOGIN_RUSH_BUDGET_MS = 1000;
 const EXPORT_BUDGET_MS = 1000;
 // GDPR export iterations per minute (both operations each iteration): rare in real life, kept steady here.
 const EXPORT_RATE_PER_MINUTE = 6;
-
-
-// Morning rush: logins per second at the peak, spread over LOGIN_RUSH_ACCOUNTS accounts.
-const LOGIN_RUSH_RATE = PROFILE.loginRushRate;
-const LOGIN_RUSH_ACCOUNTS = 40;
 
 // Agents seeded by init-perf.sql (perf.agent.<n>@mairie360.fr), 20 per page of the admin list.
 const SEEDED_AGENTS = 10000;
@@ -66,12 +62,12 @@ function unique() {
  * Raw call for the fixtures of setup(), teardown() and the write handlers, outside the coverage
  * count. Tagged `op: fixture` so it stays out of the per-operation latency thresholds, but it
  * still counts in `http_req_failed` (unless `expected` lists its status). Aborts the handler (or
- * setup) on any other status.
+ * setup) on any other status. A sign-in path is sent to the authentication API.
  */
 function fixture(method, path, body, { headers = AUTH, expected = [200, 201, 204] } = {}) {
   const res = http.request(
     method,
-    `${BASE_URL}${path}`,
+    `${isAuthPath(path) ? AUTH_URL : BASE_URL}${path}`,
     body === undefined ? null : JSON.stringify(body),
     {
       headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
@@ -166,41 +162,6 @@ function protectedAccount(tag) {
   return { account, session, headers, secret, codes };
 }
 
-/** Password login of a protected account: the login token of the second step (202). */
-function loginToken(account) {
-  return fixture('POST', '/api/v1/auth/login', { email: account.email, password: PASSWORD, device_info: DEVICE }, {
-    expected: [202],
-  }).json('token');
-}
-
-/**
- * Password reset token the API e-mailed to `email`: the `RESET_URL` variable of the
- * `account-password-reset` template, read back from the fake Resend's request journal. `variable`
- * names another link variable (`CONFIRM_URL` of `account-email-change-confirm`).
- */
-function resetToken(email, variable = 'RESET_URL') {
-  const query = JSON.stringify({
-    method: 'POST',
-    url: '/emails',
-    bodyPatterns: [{ matchesJsonPath: `$.to[?(@ == '${email}')]` }],
-  });
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    const found = http.post(`${FAKE_RESEND_URL}/__admin/requests/find`, query, {
-      headers: { 'Content-Type': 'application/json' },
-      tags: { op: 'fixture' },
-    });
-    const requests = found.status === 200 ? found.json('requests') || [] : [];
-    if (requests.length > 0) {
-      const body = JSON.parse(requests[requests.length - 1].body);
-      const url = (body.template && body.template.variables && body.template.variables[variable]) || '';
-      const token = /[?&]token=([0-9a-f-]{36})/.exec(url);
-      if (token) return token[1];
-    }
-    sleep(0.2);
-  }
-  return fail(`fixture: no reset e-mail for ${email} in the fake Resend`);
-}
-
 function createRole(tag) {
   const name = `k6-${tag}-${unique()}`;
   fixture('POST', '/api/v1/admin/roles/', { name, description: 'k6 fixture', can_be_deleted: true });
@@ -251,9 +212,6 @@ const WEBP_PHOTO = new Uint8Array(64);
 WEBP_PHOTO.set([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
 
 export const readHandlers = {
-  // MAIR-680: the public keys of the session JWTs.
-  'GET /api/v1/auth/jwks': ({ request }) =>
-    check(request(), { 'jwks 200': (r) => r.status === 200 && Array.isArray(r.json('keys')) }),
   // Global search of the shared header (agents): a seeded name, case-insensitive.
   'GET /api/v1/user/search': ({ request }) =>
     check(request({ query: { q: 'martin', limit: 8 } }), {
@@ -342,47 +300,6 @@ export const readHandlers = {
 
 export const writeHandlers = {
 
-  // Authentication: account created by an admin → login (412) → force_change_password → login → refresh → revoke.
-  'POST /api/v1/auth/force_change_password': ({ request }) => {
-    const account = registerAccount('force');
-    check(request({ body: { token: firstConnectionToken(account), new_password: PASSWORD } }), {
-      'force change password 200': (r) => r.status === 200,
-    });
-    deleteUser(account.id);
-  },
-  'POST /api/v1/auth/login': ({ request }) => {
-    const account = activeAccount('login');
-    const res = request({ body: { email: account.email, password: PASSWORD, device_info: DEVICE } });
-    check(res, { 'login 200': (r) => r.status === 200 && !!r.headers.Authorization });
-    if (res.status === 200) {
-      fixture('POST', '/api/v1/sessions/revoke', { refresh_token: res.json('refresh_token') }, {
-        headers: { Authorization: res.headers.Authorization },
-      });
-    }
-    deleteUser(account.id);
-  },
-  'POST /api/v1/sessions/refresh': ({ request }) => {
-    const account = activeAccount('refresh');
-    const session = login(account);
-    const res = request({ body: { refresh_token: session.refresh }, headers: bearer(session.jwt) });
-    check(res, {
-      'refresh 200': (r) => r.status === 200 && !!r.headers.Authorization && !!r.json('refresh_token'),
-    });
-    // The refresh token is rotated (MAIR-390): only the returned one still revokes the session.
-    if (res.status === 200) {
-      fixture('POST', '/api/v1/sessions/revoke', { refresh_token: res.json('refresh_token') }, {
-        headers: { Authorization: res.headers.Authorization },
-      });
-    }
-    deleteUser(account.id);
-  },
-  // MAIR-692: logout from the refresh token alone, no JWT.
-  'POST /api/v1/auth/logout': ({ request }) => {
-    const account = activeAccount('auth-logout');
-    const session = login(account);
-    check(request({ body: { refresh_token: session.refresh } }), { 'auth logout 204': (r) => r.status === 204 });
-    deleteUser(account.id);
-  },
   'POST /api/v1/sessions/logout': ({ request }) => {
     const account = activeAccount('logout');
     const session = login(account);
@@ -451,40 +368,7 @@ export const writeHandlers = {
     deleteUser(account.id);
   },
 
-  // Password reset: forgot_password → e-mail (fake Resend) → reset_password.
-  'POST /api/v1/auth/forgot_password': ({ request }) => {
-    const account = activeAccount('forgot');
-    check(request({ body: { email: account.email } }), { 'forgot password 200': (r) => r.status === 200 });
-    deleteUser(account.id);
-  },
-  'POST /api/v1/auth/reset_password': ({ request }) => {
-    const account = activeAccount('reset');
-    fixture('POST', '/api/v1/auth/forgot_password', { email: account.email });
-    const res = request({
-      body: { token: resetToken(account.email), new_password: FIRST_PASSWORD, device_info: DEVICE },
-    });
-    check(res, { 'reset password 200': (r) => r.status === 200 && !!r.headers.Authorization });
-    if (res.status === 200) {
-      fixture('POST', '/api/v1/sessions/revoke', { refresh_token: res.json('refresh_token') }, {
-        headers: { Authorization: res.headers.Authorization },
-      });
-    }
-    deleteUser(account.id);
-  },
 
-  // E-mail change: PATCH /user/me asks for a new address, its link (fake Resend) confirms it.
-  'POST /api/v1/auth/confirm_email': ({ request }) => {
-    const account = activeAccount('confirm');
-    const session = login(account);
-    const newEmail = `k6.moved.${unique()}@mairie360.fr`;
-    fixture('PATCH', '/api/v1/user/me/', { email: newEmail, current_password: PASSWORD }, {
-      headers: bearer(session.jwt),
-    });
-    check(request({ body: { token: resetToken(newEmail, 'CONFIRM_URL') } }), {
-      'confirm e-mail 200': (r) => r.status === 200,
-    });
-    deleteUser(account.id);
-  },
 
   // Own profile of the Admin (idempotent value).
   'PATCH /api/v1/user/me/': ({ request }) =>
@@ -534,12 +418,6 @@ export const writeHandlers = {
     check(request({ body: { password: PASSWORD, code: p.codes[0] }, headers: p.headers }), {
       '2fa disable 204': (r) => r.status === 204,
     });
-    deleteUser(p.account.id);
-  },
-  'POST /api/v1/auth/login/2fa': ({ request }) => {
-    const p = protectedAccount('2fa-login');
-    const res = request({ body: { token: loginToken(p.account), code: p.codes[0] } });
-    check(res, { '2fa login 200': (r) => r.status === 200 && !!r.headers.Authorization && !!r.json('refresh_token') });
     deleteUser(p.account.id);
   },
   'DELETE /api/v1/admin/users/{userId}/2fa': ({ request }) => {
@@ -783,21 +661,8 @@ const isExport = (method, path) => method === 'get' && /\/export\/?$/.test(path)
 // run in the isolated `policy` scenario, except the plain read of the list.
 const isPolicy = (method, path) =>
   path.includes('/admin/two-factor-policy')
-  || path.includes('/auth/2fa/')
   || (path.includes('/passkey') && !READ_METHODS.includes(method));
 const OPTIONAL_POLICY = { required: false, totp_allowed: true, passkey_allowed: false, backup_codes_allowed: true };
-
-/** The enrolment token of a login that the mandatory policy answers `2fa_setup_required`. */
-function setupToken(account) {
-  fixture('PUT', '/api/v1/admin/two-factor-policy', { ...OPTIONAL_POLICY, required: true });
-  try {
-    return fixture('POST', '/api/v1/auth/login', { email: account.email, password: PASSWORD, device_info: DEVICE }, {
-      expected: [202],
-    }).json('token');
-  } finally {
-    fixture('PUT', '/api/v1/admin/two-factor-policy', OPTIONAL_POLICY);
-  }
-}
 
 /** Runs `fn` with passkeys allowed by the policy, then puts the optional policy back. */
 function withPasskeysAllowed(fn) {
@@ -809,30 +674,7 @@ function withPasskeysAllowed(fn) {
   }
 }
 
-/**
- * Runs `fn(token)` with the enrolment token of a login under a mandatory policy that accepts passkeys
- * (mandatory enrolment by passkey), then puts the optional policy back.
- */
-function withPasskeyEnrolment(account, fn) {
-  fixture('PUT', '/api/v1/admin/two-factor-policy', { ...OPTIONAL_POLICY, required: true, passkey_allowed: true });
-  try {
-    const token = fixture('POST', '/api/v1/auth/login', { email: account.email, password: PASSWORD, device_info: DEVICE }, {
-      expected: [202],
-    }).json('token');
-    return fn(token);
-  } finally {
-    fixture('PUT', '/api/v1/admin/two-factor-policy', OPTIONAL_POLICY);
-  }
-}
-
 // What a browser would send; nothing here is a real authenticator answer, so the routes refuse it.
-const FORGED_SIGN_IN = {
-  id: 'AAAA',
-  rawId: 'AAAA',
-  type: 'public-key',
-  response: { authenticatorData: 'AAAA', clientDataJSON: 'AAAA', signature: 'AAAA', userHandle: null },
-  extensions: {},
-};
 const FORGED_REGISTRATION = {
   id: 'AAAA',
   rawId: 'AAAA',
@@ -842,45 +684,6 @@ const FORGED_REGISTRATION = {
 };
 
 const policyHandlers = {
-  'POST /api/v1/auth/passkey/options': ({ request }) =>
-    withPasskeysAllowed(() =>
-      check(request(), {
-        'passkey sign-in options 200': (r) => r.status === 200 && !!r.json('id') && !!r.json('options.publicKey.challenge'),
-      })),
-  'POST /api/v1/auth/passkey': ({ request }) =>
-    withPasskeysAllowed(() => {
-      const ceremony = fixture('POST', '/api/v1/auth/passkey/options', {}).json('id');
-      return check(
-        request({
-          body: { id: ceremony, credential: FORGED_SIGN_IN, device_info: DEVICE },
-          params: { responseCallback: http.expectedStatuses(401) },
-        }),
-        { 'forged passkey 401': (r) => r.status === 401 && !r.headers.Authorization },
-      );
-    }),
-  // Mandatory enrolment by passkey: the challenge, then a forged answer the route refuses (400).
-  'POST /api/v1/auth/passkey/setup/options': ({ request }) => {
-    const account = activeAccount('passkey-setup-options');
-    withPasskeyEnrolment(account, (token) =>
-      check(request({ body: { token } }), {
-        'passkey enrolment options 200': (r) => r.status === 200 && !!r.json('options.publicKey.challenge'),
-      }));
-    deleteUser(account.id);
-  },
-  'POST /api/v1/auth/passkey/setup': ({ request }) => {
-    const account = activeAccount('passkey-setup');
-    withPasskeyEnrolment(account, (token) => {
-      fixture('POST', '/api/v1/auth/passkey/setup/options', { token });
-      check(
-        request({
-          body: { token, label: 'k6', credential: FORGED_REGISTRATION },
-          params: { responseCallback: http.expectedStatuses(400) },
-        }),
-        { 'forged enrolment 400': (r) => r.status === 400 && !r.headers.Authorization },
-      );
-    });
-    deleteUser(account.id);
-  },
   'POST /api/v1/user/me/passkeys/options/': ({ request }) =>
     withPasskeysAllowed(() =>
       check(request(), {
@@ -915,24 +718,6 @@ const policyHandlers = {
     check(request({ body: OPTIONAL_POLICY }), {
       'put policy 200': (r) => r.status === 200 && r.json('required') === false && !!r.json('updated_at'),
     }),
-  'POST /api/v1/auth/2fa/setup': ({ request }) => {
-    const account = activeAccount('2fa-setup');
-    check(request({ body: { token: setupToken(account) } }), {
-      'mandatory setup 200': (r) => r.status === 200 && !!r.json('secret') && !!r.json('otpauth_uri'),
-    });
-    deleteUser(account.id);
-  },
-  'POST /api/v1/auth/2fa/confirm': ({ request }) => {
-    const account = activeAccount('2fa-confirm');
-    const token = setupToken(account);
-    const secret = fixture('POST', '/api/v1/auth/2fa/setup', { token }).json('secret');
-    const res = request({ body: { token, code: totp(secret, currentStep()) } });
-    check(res, {
-      'mandatory confirm 200': (r) =>
-        r.status === 200 && !!r.headers.Authorization && !!r.json('refresh_token') && r.json('backup_codes').length === 10,
-    });
-    deleteUser(account.id);
-  },
 };
 
 /**
@@ -964,51 +749,15 @@ export const scenarios = {
     startTime: '3m30s',
     maxDuration: '1m',
   },
-  login_rush: {
-    executor: 'ramping-arrival-rate',
-    exec: 'loginRushScenario',
-    startRate: 0,
-    timeUnit: '1s',
-    preAllocatedVUs: 50,
-    maxVUs: 200,
-    stages: [
-      { duration: '30s', target: LOGIN_RUSH_RATE }, // Agents arrive
-      { duration: '1m', target: LOGIN_RUSH_RATE }, // Peak
-      { duration: '20s', target: 0 },
-    ],
-    startTime: '1m', // Once the reads reach their peak
-  },
 };
 
-export const thresholds = {
-  'http_req_duration{op:login_rush}': [`p(95)<${LOGIN_RUSH_BUDGET_MS}`],
-};
-
-/** Read fixtures: a group with user 2 as member. Login rush: active accounts. */
+/** Read fixtures: a group with user 2 as member. */
 export function setup() {
   const groupId = createGroup('read');
   addGroupMember(groupId, MEMBER_ID);
-  const rushAccounts = [];
-  for (let i = 0; i < LOGIN_RUSH_ACCOUNTS; i += 1) {
-    rushAccounts.push(activeAccount('rush'));
-  }
-  return { groupId, rushAccounts };
+  return { groupId };
 }
 
 export function teardown(data) {
   deleteGroup(data.groupId);
-  for (const account of data.rushAccounts) {
-    deleteUser(account.id);
-  }
-}
-
-/** One password login of a rush account, outside the coverage count (tagged `login_rush`). */
-export function loginRushScenario(data) {
-  const account = data.rushAccounts[exec.scenario.iterationInTest % data.rushAccounts.length];
-  const res = http.post(
-    `${BASE_URL}/api/v1/auth/login`,
-    JSON.stringify({ email: account.email, password: PASSWORD, device_info: DEVICE }),
-    { headers: { 'Content-Type': 'application/json' }, tags: { op: 'login_rush' } },
-  );
-  check(res, { 'rush login 200': (r) => r.status === 200 && !!r.headers.Authorization });
 }

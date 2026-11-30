@@ -8,7 +8,7 @@ use crate::common::core_db_url;
 use actix_web::{test, web, App};
 use core_api::database::auth::register::RegisterUserQueryView;
 use core_api::database::get_user_id::GetUserIdQueryView;
-use core_api::endpoints::{config, public_config};
+use core_api::endpoints::config;
 use mairie360_api_lib::jwt_manager::generate_jwt;
 use mairie360_api_lib::logging::telemetry::opentelemetry::{global, Value};
 use mairie360_api_lib::logging::telemetry::opentelemetry_sdk::propagation::TraceContextPropagator;
@@ -36,7 +36,6 @@ macro_rules! init_app {
             App::new()
                 .wrap(TracingLogger::default())
                 .app_data($state.clone())
-                .configure(public_config)
                 .service(web::scope("/api").wrap(JwtMiddleware).configure(config)),
         )
         .await

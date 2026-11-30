@@ -8,8 +8,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 `Calendar_API`, `Message_API`, `ELearning_API` and `Compliance_API`: each of them becomes a module
 served by one actix server, documented by one OpenAPI document and published as one image
 (`ghcr.io/mairie360/mairie360-api`) and one contract package (`@mairie360/mairie360-api-openapi`).
-The dedicated auth API only signs users in and out; users, sessions, second factors, passkeys,
-roles and groups are served here.
+Authentication is not one of them: the authentication API (`Auth_API`, image
+`ghcr.io/mairie360/auth-api`) signs the agents in, signs and renews the session tokens and handles
+password recovery; accounts, the sessions of a signed-in agent, second factors, passkeys, roles and
+groups are served here (see "Authentication API" below).
 
 The repo is a **Cargo workspace**. The root package `mairie360_api` is the server: `src/main.rs`,
 the probes, the merged `endpoints/swagger.rs::ApiDoc` and the test stacks. Each module is a library
@@ -29,11 +31,48 @@ The whole API connects to Postgres as one role, `mairie360_api` (Database's `api
 one connection pool (`DB_USER` / `DB_PASSWORD`): `src/modules.rs::ModuleStates::from_state` hands the
 state of the server to every module, and the module's `endpoints::mount(cfg, Some(&state))` binds its
 scopes to it. The role holds what the routes of the modules use and nothing else: the logs, the
-audit trail and the tables of the compliance service stay out of reach, and the role of the
-authentication API (`auth_api`) is refused every business table
-(`tests/mair_1233_modules_test.rs`, `db_role` tests of each crate). A new query needs its grant on
-`mairie360_api` in Database's `api_grants.sql`; the compose stacks pass `-Dmairie360_api_password`
-to Liquibase. `/ready` checks that pool and Redis.
+audit trail and the tables of the compliance service stay out of reach, and so does what belongs to
+authentication: it cannot read `users.password`, insert, delete or rotate a session (it only
+revokes them), nor mark a security alert as sent. The role of the authentication API (`auth_api`)
+is in turn refused every business table (`tests/mair_1233_modules_test.rs`, `db_role` tests of each
+crate). A new query needs its grant on `mairie360_api` in Database's `api_grants.sql`; the compose
+stacks pass `-Dmairie360_api_password` and `-Dauth_api_password` to Liquibase. `/ready` checks that
+pool and Redis.
+
+## Authentication API
+
+`Auth_API` serves, under the paths and the contract they had here, every `/api/v1/auth/*` route
+(`login`, `login/2fa`, `logout`, `forgot_password`, `reset_password`, `force_change_password`,
+`confirm_email`, `jwks`, the passkey sign-in, and the enrolment at sign-in: `passkey/setup*`,
+`2fa/setup`, `2fa/confirm`) and `POST /api/v1/sessions/refresh`. None of them is in the contract of
+this API (`tests/mair_1239_authentication_split.rs`). Both services work on the same Postgres
+database (each under its own role) and the same Redis, with the same key prefix (none in the
+stacks): the tokens one writes are read by the other (invitation and e-mail change tokens written
+here, session state and revocation list written by both).
+
+- **What stays here**: the accounts and their administration, the other `/sessions/*` routes (list,
+  history, logout by JWT, revoke, report), the account security routes (`/user/me/2fa/*`,
+  `/user/me/passkeys/*`, `/user/me/password`, `/user/me/security-alert/*`) and the administration
+  ones (policy, alerts, sessions and second factor of an agent). The invitation of a new account is
+  still e-mailed from here.
+- **What this API asks**: whether a password is the current one of an account, which it cannot
+  check itself (no grant on the hash). `core_api::auth_client::PasswordCheck` calls
+  `POST {AUTH_API_URL}/internal/v1/passwords/verify` with the header
+  `X-Internal-Token: {INTERNAL_API_TOKEN}` for `POST /user/me/password`, the e-mail change of
+  `PATCH /user/me/` and `POST /user/me/2fa/disable/`. An authentication API that does not answer
+  is never read as a right password.
+- **Configuration**: `AUTH_API_URL` (base URL of the authentication API inside the cluster) and
+  `INTERNAL_API_TOKEN` (the service secret both hold, at least 32 characters) are **required**:
+  `CoreModule::start()` refuses to start without them. This API holds no `JWT_PRIVATE_KEY` and
+  signs no token; `TOTP_ENCRYPTION_KEY` and `WEBAUTHN_RP_*` must be those of the authentication
+  API, which reads the factors enrolled here.
+- **What left with it**: the e-mails of the stolen-session alerts (the sweep of the authentication
+  API sends them, within a minute; this API only queues the alert) and the operations binary that
+  invited the accounts without a password.
+- **Stacks**: every compose file runs the published image as `auth`
+  (`ghcr.io/mairie360/auth-api:${UPSTREAM_TAG:-dev}`, role `auth_api`, the key pair of the run)
+  with its `auth-ready` sidecar, and the API waits for it. The runners sign in there: newman
+  through `authBaseUrl`, k6 through `AUTH_URL`, the GDPR journeys through their `auth` target.
 
 Taking over a module: copy the API's `src/` (without `main.rs`) and `tests/` (without the
 repo-level guards and `postman/`) into `crates/<module>`, keep its crate name (`project_api`), turn
@@ -70,29 +109,30 @@ credentials). Its `AdminMiddleware` reads the state of the application, so
 `tests/routing_test.rs` gives one. A k6 module may export `readBudgets` for the reads that need a
 budget of their own.
 
-**Core** (`crates/core`): users, sessions and authentication, roles, groups,
-resource access and their administration, taken over whole (what belongs to the dedicated auth API
-leaves later). Its routes keep their paths (`/auth`, `/sessions`, `/user`, `/groups`, `/roles`,
-`/ressources`, `/admin`); its search is `/api/v1/user/search`. `core_api::CoreModule::start` only reads its configuration
-(e-mails through Resend, `RATE_LIMIT_ENABLED`, `TOTP_ENCRYPTION_KEY`, `WEBAUTHN_RP_ID` /
-`WEBAUTHN_RP_ORIGIN`), starts the sweep of the session alerts and registers its own types in the
-application. `POST /api/v1/sessions/refresh` needs no JWT and is configured before the `/api`
-scope (`core_api::endpoints::public_config`). The image also ships `/app/invite-passwordless`.
+**Core** (`crates/core`): users, the sessions of a signed-in agent, roles, groups, resource access
+and their administration (the sign-in routes live in the authentication API, see above). Its
+routes keep their paths (`/sessions`, `/user`, `/groups`, `/roles`, `/ressources`, `/admin`); its
+search is `/api/v1/user/search`. `core_api::CoreModule::start` only reads its configuration
+(e-mails through Resend, `AUTH_API_URL` / `INTERNAL_API_TOKEN`, `RATE_LIMIT_ENABLED`,
+`TOTP_ENCRYPTION_KEY`, `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_ORIGIN`) and registers its own types in the
+application; it starts no background task. Every route of the module is behind the JWT gate.
 
 - **Session check**: every module trusts the lib's `JwtMiddleware`, which reads the state of the
   session in Redis and asks the database only when Redis has no answer (key missing or Redis down).
   The server does not wrap Core's former `session_guard` (a database check on every request); the
   guard and its tests are still in the crate, unused by the server.
-- **Rate limits**: see "Rate limiting" below; the sign-in, password and second-factor routes also
-  keep the limits Core applies itself per address, per account and per user
-  (`core_api::rate_limit`).
-- **Stacks**: a fake Resend (WireMock, `tests/fake-resend/`) in every stack, and in the
-  integration stack a `jwt-signer` (`tests/postman/jwt-signer.js`) that signs the JWTs the `Core`
-  folder of the collection forges for the accounts it creates; that folder carries its own
-  pre-request script. k6: `k6/core.js` declares two `coverageSets` (the GDPR exports at a low
-  rate, the second-factor policy alone at the end), which `load-test.js` keeps out of the reads
-  and writes. `tests/k6_coverage_test.rs` fails in `cargo test` when an operation of the contract
-  has no k6 handler, or two.
+- **Rate limits**: see "Rate limiting" below; the password and second-factor routes also keep the
+  limits Core applies itself per user (`core_api::rate_limit`).
+- **Stacks**: a fake Resend (WireMock, `tests/fake-resend/`) and the authentication API (`auth`)
+  in every stack, and in the integration stack a `jwt-signer` (`tests/postman/jwt-signer.js`)
+  that signs the JWTs the `Core` folder of the collection forges for the accounts it creates; that
+  folder carries its own pre-request script. The journeys of that folder that need a real session
+  sign in on the authentication API (`{{authBaseUrl}}`): only the steps a later request depends on,
+  the sign-in routes themselves are tested by the collection of `Auth_API`. k6: `k6/core.js`
+  signs its throwaway accounts in on `AUTH_URL` and declares two `coverageSets` (the GDPR exports
+  at a low rate, the second-factor policy alone at the end), which `load-test.js` keeps out of the
+  reads and writes. `tests/k6_coverage_test.rs` fails in `cargo test` when an operation of the
+  contract has no k6 handler, or two.
 
 **Rate limiting** (`src/rate_limit.rs`): there is no budget shared by every route. A caller (the
 user, or the address of an anonymous caller) has one budget **per route**, a route being a method
@@ -143,8 +183,8 @@ code under test (`AppState`, query views) connects with `tests/common::api_db_ur
 Database's `api_grants.sql` then fails the test with `permission denied` (SQLSTATE `42501`): add the grant there,
 never connect the code under test as the superuser. `tests/db_role_test.rs` checks the role is the one in use, not
 a superuser, and is refused a table it is not granted (pick one for the new API's role). The compose stacks connect
-the API as its role too (`-D<role>_password` passed to Liquibase, Database image `3.4.0` or later);
-postgres, liquibase and the seeder keep the superuser.
+the API as its role too, and the authentication API as `auth_api` (`-D<role>_password` passed to
+Liquibase for both); postgres, liquibase and the seeder keep the superuser.
 
 Tests run in parallel (MAIR-1002): there is no `#[serial]`. The tests share the seeded database of
 `get_shared_db()` and keep to rows of their own (unique markers). A test that depends on, or changes, what the
@@ -172,10 +212,11 @@ standalone compose file, so env/image changes must be mirrored in all of them): 
 `tests/postman/environment.json`), `./security_test.sh` (ZAP), `./performance_test.sh` (k6). The
 collection is a Postman v2.1 export; `integration_test.sh` signs its EdDSA JWTs with the run's key
 (`test_secrets.sh`, the Postman sandbox cannot sign EdDSA) and the compose file passes them with `--env-var`:
-`jwt_admin` for the seeded Admin, `jwt_agent` for user 2 from `init-test.sql`, plus `jwt_forged` (Core's `kid`,
-another key) and `jwt_expired`; the pre-request script only forges `jwt_hs256`, which must be refused (MAIR-680).
-A new API only adds requests for its endpoints. `baseUrl` is
-overridden with `--env-var` by the compose file; the committed default targets `localhost:3000`.
+`jwt_admin` for the seeded Admin, `jwt_agent` for user 2 from `init-test.sql`, plus `jwt_forged` (the `kid` of
+the run, another key) and `jwt_expired`; the pre-request script only forges `jwt_hs256`, which must be refused (MAIR-680).
+A new API only adds requests for its endpoints. `baseUrl` (this API) and `authBaseUrl` (the authentication API of
+the stack) are overridden with `--env-var` by the compose file; the committed defaults target `localhost:3000`
+and `localhost:3007`.
 
 Split of the tests (MAIR-262), the same in every API: `cargo test` (unit and handler tests) validates the code,
 newman validates that the running image works. A generated API's collection holds, for **every operation of its
@@ -187,7 +228,9 @@ identical in every API collection (copy them from here or from a sibling, never 
   against it: documented operation, documented status, content type, and the JSON body against the response schema
   (`$ref`s inlined). A request opts out with `pm.variables.set('openapi_contract', 'skip')`, saying why: here, the
   `Auth` requests check the JWT gate on the bare `/api/v1/` scope, which documents no operation. **A generated API
-  points them at one of its operations and drops the opt-out**;
+  points them at one of its operations and drops the opt-out**. Here the script also leaves out every request sent
+  to `authBaseUrl` (`sentToAuth`): the authentication API answers them, under its own contract, so they neither
+  fail the check nor count in the coverage;
 - `Every secured operation refuses a missing JWT` replays every `jwt`-secured operation of the spec without a token
   and expects a documented `401 text/plain`;
 - `OpenAPI coverage`, the last request, fails when an operation has no success case or a documented status above was
@@ -223,25 +266,27 @@ never reached, or when an operation requiring `jwt` only got 401/403. The auth r
 `endpoints/swagger.rs::SecurityAddon` declares the `jwt` bearer scheme (the name every API uses) at the top level
 and marks every operation outside `/api/` public (`security: []`), mirroring `main.rs`.
 
-Session tokens: the Core module of this API signs them with its Ed25519 key (`EdDSA`, `kid` = RFC 7638
-thumbprint, `iss` `mairie360-core`, `aud` `mairie360`) and every module checks them with the lib. The API needs
-`JWT_PRIVATE_KEY` (Ed25519 PKCS#8 PEM) and `JWT_PUBLIC_KEY` (its public key, several `PUBLIC KEY` blocks during a
-rotation, `\n`-escaped line breaks accepted); there is no `JWT_SECRET` and every HS256 token is refused. The lib
-refuses to start with its committed test key. The `cargo test` tests sign their tokens with the lib's test key pair
-(`tests/session_tokens/`).
+Session tokens: the authentication API signs them with its Ed25519 key (`EdDSA`, `kid` = RFC 7638
+thumbprint, `iss` `mairie360-core`, `aud` `mairie360`) and every module here checks them with the lib. This API
+only needs `JWT_PUBLIC_KEY` (the public key, several `PUBLIC KEY` blocks during a rotation, `\n`-escaped line breaks
+accepted): nothing signs a token at runtime, so it gets no `JWT_PRIVATE_KEY`; there is no `JWT_SECRET` and every
+HS256 token is refused. The lib refuses to start with its committed test key. The `cargo test` tests sign their
+tokens with the lib's test key pair (`tests/session_tokens/`).
 
-- Every stack, the dev one included, takes the key pair from the shell: the `*_test.sh` scripts source
-  `test_secrets.sh`, which generates a fresh pair and a `TOTP_ENCRYPTION_KEY` per run, exports them for the API and
-  signs the runners' tokens (`sign_jwt <sub> <role> <ttl> [key]`, `sign_jwt_file` for k6, whose WebCrypto cannot
-  sign Ed25519). For the dev stack, `source ./test_secrets.sh` before `docker compose up --watch`. Nothing is
-  committed: run the scripts rather than `docker compose up` on the test files.
+- Every stack, the dev one included, takes its secrets from the shell: the `*_test.sh` scripts source
+  `test_secrets.sh`, which generates per run a fresh key pair (the private key goes to the `auth` service alone),
+  a `TOTP_ENCRYPTION_KEY` and an `INTERNAL_API_TOKEN` (both given to the two services), and signs the runners'
+  tokens (`sign_jwt <sub> <role> <ttl> [key]`, `sign_jwt_file` for k6, whose WebCrypto cannot sign Ed25519). For
+  the dev stack, `source ./test_secrets.sh` before `docker compose up --watch`. Nothing is committed: run the
+  scripts rather than `docker compose up` on the test files.
 
 `load-test.js` is built on `coverage.js`: one handler per operation (`"METHOD /path"`), k6 aborts at init
 otherwise; the spec it reads is the one served by the image under test, saved into the `openapi-spec` volume by
 `mairie360-ready`. Same shape as the five APIs (MAIR-195): the spec is split by HTTP method into a `reads` scenario
 (GET, ramp up to 20 VUs, against fixtures created in `setup()` and removed in `teardown()`) and a `writes` scenario
 (every other method, 2 VUs, each handler creating what it needs through `fixture()` and deleting it afterwards, so
-handlers are order-independent), one `p(95)` threshold per `op` tag (200 ms reads, 500 ms writes) and
+handlers are order-independent; the Core fixtures that need a session sign in on the authentication API,
+`AUTH_URL`), one `p(95)` threshold per `op` tag (200 ms reads, 500 ms writes) and
 `http_req_failed < 1%`. k6 waits for the `seeder`, which runs with `ON_ERROR_STOP`. **Adding an endpoint = adding
 its handler in `load-test.js`** (`readHandlers` or `writeHandlers`), nothing to do for ZAP. Seed in `init-test.sql`
 the rows the spec's path examples point at (ZAP builds its requests from them) and only what the API cannot create.
@@ -258,7 +303,9 @@ context, never by the value it received. `gdpr_marker_test.sh` (`gdpr-marker.yam
 `docker-compose-gdpr-marker.yml`, engine in mairie360/CICD `tests/gdpr/marker`, run by CICD's
 `gdpr_marker` job on the staging image) plays a journey with a marker user and fails when one of its
 values reaches a container log: each module replaces the two placeholder steps with its own flows,
-deliberate errors included.
+deliberate errors included. The marker opens its session on the authentication API (`targets:` /
+`target: auth` on the step): only the steps that give it a session, the sign-in errors are played by
+the journey of `Auth_API`.
 ## Layout
 
 - `src/main.rs` starts logs and traces with the lib's `init_telemetry`, builds `AppState` from `REDIS_URL` +

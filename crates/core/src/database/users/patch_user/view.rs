@@ -114,15 +114,30 @@ impl ApiRequestDto for PatchUserQueryView {
         crate::database::users::list_directory::INVALIDATES_DIRECTORY
     }
 
+    // Two texts, because the role of this API cannot read `users.password`: a
+    // `CASE ... ELSE password END` reads the column it keeps, so the hash is only named when it
+    // is written. Both texts take the same parameters; `$10` (does the password change) and `$11`
+    // (the new hash) stay in the `WHERE` of the text that does not write it, so every parameter
+    // keeps a type.
     fn query_sql(&self) -> &'static str {
-        "UPDATE users SET \
-            first_name = CASE WHEN $1 THEN $2 ELSE first_name END, \
-            last_name = CASE WHEN $3 THEN $4 ELSE last_name END, \
-            email = CASE WHEN $5 THEN $6 ELSE email END, \
-            phone_country = CASE WHEN $7 THEN NULLIF($8, '') ELSE phone_country END, \
-            phone_number = CASE WHEN $7 THEN NULLIF($9, '') ELSE phone_number END, \
-            password = CASE WHEN $10 THEN $11 ELSE password END \
-         WHERE id = $12"
+        if self.password.is_some() {
+            "UPDATE users SET \
+                first_name = CASE WHEN $1 THEN $2 ELSE first_name END, \
+                last_name = CASE WHEN $3 THEN $4 ELSE last_name END, \
+                email = CASE WHEN $5 THEN $6 ELSE email END, \
+                phone_country = CASE WHEN $7 THEN NULLIF($8, '') ELSE phone_country END, \
+                phone_number = CASE WHEN $7 THEN NULLIF($9, '') ELSE phone_number END, \
+                password = $11 \
+             WHERE id = $12 AND $10::boolean"
+        } else {
+            "UPDATE users SET \
+                first_name = CASE WHEN $1 THEN $2 ELSE first_name END, \
+                last_name = CASE WHEN $3 THEN $4 ELSE last_name END, \
+                email = CASE WHEN $5 THEN $6 ELSE email END, \
+                phone_country = CASE WHEN $7 THEN NULLIF($8, '') ELSE phone_country END, \
+                phone_number = CASE WHEN $7 THEN NULLIF($9, '') ELSE phone_number END \
+             WHERE id = $12 AND NOT $10::boolean AND $11::text IS NOT NULL"
+        }
     }
 
     fn query_params(&self) -> &[QueryParam] {

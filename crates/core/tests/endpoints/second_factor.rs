@@ -1,21 +1,21 @@
-//! MAIR-805 / MAIR-808: the second factor (TOTP and backup codes) managed by Core, end to end on the real
-//! routes: enrolment, two-step login, replay and burn-out protections, disabling, administrator
-//! reset, and the password reset that must not bypass it.
+//! MAIR-805 / MAIR-808: the second factor (TOTP and backup codes) of a signed-in agent, end to end
+//! on the real routes: enrolment, backup codes, disabling, administrator reset and the instance
+//! policy. The second step of the sign-in belongs to the authentication API.
 
 use crate::common::core_db_url;
 use crate::common::get_raw_pool;
+use crate::common::password_check::password_check;
+use crate::common::sessions::CreateSessionQueryView;
 use actix_web::{http::StatusCode, test, web, App};
 use base64::{engine::general_purpose, Engine as _};
 use core_api::database::second_factor::{
     ConfirmTotpQueryView, DeleteTotpQueryView, LockActiveTotpQueryView, UseTotpStepQueryView,
     Written,
 };
-use core_api::database::sessions::create_session::CreateSessionQueryView;
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use core_api::second_factor::{code_for_step, now_unix, step_at, SecretCipher};
 use core_api::session_jwt::generate_session_jwt;
-use core_api::two_factor::{self, PendingLogin};
 use data_encoding::BASE32_NOPAD;
 use mairie360_api_lib::database::error::DbError;
 use mairie360_api_lib::error::ApiLibError;
@@ -41,7 +41,7 @@ macro_rules! init_app {
             App::new()
                 .app_data($state.clone())
                 .app_data($cipher.clone())
-                .configure(public_config)
+                .app_data(password_check().await)
                 .service(
                     web::scope("/api")
                         .wrap(actix_web::middleware::from_fn(session_guard))
@@ -91,20 +91,19 @@ async fn create_account(raw: &PgPool) -> (i32, String) {
     (id, email)
 }
 
-/// Opens a session for `user_id` as the login does and returns its `Authorization` header.
-async fn bearer(state: &AppState, user_id: u64) -> (&'static str, String) {
+/// Opens a session for `user_id` as the sign-in does and returns its `Authorization` header.
+async fn bearer(user_id: u64) -> (&'static str, String) {
     let session_id = Uuid::new_v4();
-    state
-        .get_smart_db()
-        .execute(CreateSessionQueryView::with_id(
-            session_id,
-            user_id,
-            &core_api::refresh_token::hash(&format!("2fa_{}", Uuid::new_v4())),
-            "any_device",
-            std::net::IpAddr::from([0, 0, 0, 0]),
-        ))
-        .await
-        .unwrap();
+    CreateSessionQueryView::with_id(
+        session_id,
+        user_id,
+        &core_api::refresh_token::hash(&format!("2fa_{}", Uuid::new_v4())),
+        "any_device",
+        std::net::IpAddr::from([0, 0, 0, 0]),
+    )
+    .open()
+    .await
+    .unwrap();
     let jwt = generate_session_jwt(user_id, session_id, "").unwrap();
     ("Authorization", format!("Bearer {jwt}"))
 }
@@ -118,9 +117,15 @@ fn totp_now(secret_base32: &str) -> String {
     code_for_step(&secret, step_at(now_unix()))
 }
 
-fn totp_at(secret_base32: &str, step: u64) -> String {
-    let secret = BASE32_NOPAD.decode(secret_base32.as_bytes()).unwrap();
-    code_for_step(&secret, step)
+/// Whether `user_id` has an active second factor.
+async fn factor_is_on(raw: &PgPool, user_id: i32) -> bool {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM user_totp WHERE user_id = $1 AND confirmed_at IS NOT NULL)",
+    )
+    .bind(user_id)
+    .fetch_one(raw)
+    .await
+    .unwrap()
 }
 
 macro_rules! json_of {
@@ -185,25 +190,12 @@ macro_rules! enrol_full {
     }};
 }
 
-/// Password login; returns the response parts.
-macro_rules! login {
-    ($app:expr, $email:expr) => {
-        json_of!(
-            $app,
-            post(
-                "/api/v1/auth/login",
-                &json!({ "email": $email, "password": PASSWORD, "device_info": "test" })
-            )
-        )
-    };
-}
-
 #[actix_web::test]
 async fn enrolment_gives_ten_backup_codes_and_turns_the_factor_on() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
     let (id, _) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
+    let auth = bearer(u64::try_from(id).unwrap()).await;
 
     let (status, _, body, _) = json_of!(
         app,
@@ -284,196 +276,12 @@ async fn enrolment_gives_ten_backup_codes_and_turns_the_factor_on() {
 }
 
 #[actix_web::test]
-async fn a_protected_account_gets_no_session_from_its_password() {
-    let env = env().await;
-    let app = init_app!(env.state, env.cipher);
-    let (id, email) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
-    let (secret, _, spent_code) = enrol_full!(app, auth);
-
-    let (status, headers, body, _) = login!(app, email);
-    assert_eq!(status, StatusCode::ACCEPTED);
-    assert!(
-        headers.get("Authorization").is_none(),
-        "no JWT before the second step"
-    );
-    assert_eq!(body["status"], json!("2fa_required"));
-    let token = body["token"].as_str().unwrap().to_string();
-
-    // The login token opens no route.
-    let (status, ..) = json_of!(
-        app,
-        test::TestRequest::get()
-            .uri("/api/v1/user/me/")
-            .insert_header(("Authorization", format!("Bearer {token}")))
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-
-    // A wrong code keeps the token; the right one opens the session.
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": "000000" })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    // The code of the step used to confirm the enrolment is spent: it cannot log in.
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": spent_code })
-        )
-    );
-    assert_eq!(
-        status,
-        StatusCode::UNAUTHORIZED,
-        "the code that confirmed the enrolment is spent"
-    );
-    // The next step's code is within the tolerated drift and later than the spent one.
-    let next = totp_at(&secret, step_at(now_unix()) + 1);
-    let (status, headers, body, _) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": next })
-        )
-    );
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(headers
-        .get("Authorization")
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .starts_with("Bearer "));
-    assert!(body["refresh_token"].as_str().is_some());
-
-    // The token is single use, and so is the code.
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": next })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": next })
-        )
-    );
-    assert_eq!(
-        status,
-        StatusCode::UNAUTHORIZED,
-        "a TOTP code cannot be replayed"
-    );
-}
-
-#[actix_web::test]
-async fn a_backup_code_logs_in_once() {
-    let env = env().await;
-    let app = init_app!(env.state, env.cipher);
-    let (id, email) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
-    let (_, codes) = enrol!(app, auth);
-
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": codes[0].to_uppercase() })
-        )
-    );
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "typed in upper case, the code is still accepted"
-    );
-
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
-    let (status, _, _, text) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": codes[0] })
-        )
-    );
-    assert_eq!(
-        status,
-        StatusCode::UNAUTHORIZED,
-        "a spent backup code is refused"
-    );
-    assert_eq!(text, "Backup code already used.");
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": codes[1] })
-        )
-    );
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "another backup code still works on the same token"
-    );
-
-    let (_, _, status_body, _) = json_of!(
-        app,
-        test::TestRequest::get()
-            .uri("/api/v1/user/me/2fa/")
-            .insert_header(bearer(&env.state, u64::try_from(id).unwrap()).await)
-    );
-    assert_eq!(status_body["backup_codes_remaining"], json!(8));
-}
-
-#[actix_web::test]
-async fn the_login_token_is_burnt_after_five_wrong_codes() {
-    let env = env().await;
-    let app = init_app!(env.state, env.cipher);
-    let (id, email) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
-    let (secret, _) = enrol!(app, auth);
-
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
-    for _ in 0..5 {
-        let (status, ..) = json_of!(
-            app,
-            post(
-                "/api/v1/auth/login/2fa",
-                &json!({ "token": token, "code": "000000" })
-            )
-        );
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-    }
-    // Even the right code is refused now: the agent starts over with the password.
-    let next = totp_at(&secret, step_at(now_unix()) + 1);
-    let (status, _, _, text) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": next })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(text, "Invalid or expired login token.");
-}
-
-#[actix_web::test]
 async fn disabling_needs_the_password_and_a_code() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let (id, email) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
-    let (secret, codes) = enrol!(app, auth);
+    let (id, _) = create_account(&env.raw).await;
+    let auth = bearer(u64::try_from(id).unwrap()).await;
+    let (_, codes) = enrol!(app, auth);
 
     let (status, ..) = json_of!(
         app,
@@ -493,14 +301,11 @@ async fn disabling_needs_the_password_and_a_code() {
         .insert_header(auth.clone())
     );
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (_, _, body, _) = login!(app, email);
-    assert_eq!(
-        body["status"],
-        json!("2fa_required"),
+    assert!(
+        factor_is_on(&env.raw, id).await,
         "still protected after the refusals"
     );
 
-    let _ = secret;
     let (status, ..) = json_of!(
         app,
         post(
@@ -510,9 +315,7 @@ async fn disabling_needs_the_password_and_a_code() {
         .insert_header(auth.clone())
     );
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (status, headers, ..) = login!(app, email);
-    assert_eq!(status, StatusCode::OK, "password only again");
-    assert!(headers.get("Authorization").is_some());
+    assert!(!factor_is_on(&env.raw, id).await, "password only again");
     let remaining: i64 =
         sqlx::query("SELECT count(*) AS n FROM user_backup_codes WHERE user_id = $1")
             .bind(id)
@@ -527,8 +330,8 @@ async fn disabling_needs_the_password_and_a_code() {
 async fn regenerating_the_backup_codes_invalidates_the_old_ones() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let (id, email) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
+    let (id, _) = create_account(&env.raw).await;
+    let auth = bearer(u64::try_from(id).unwrap()).await;
     let (_, old) = enrol!(app, auth);
 
     let (status, _, body, _) = json_of!(
@@ -543,40 +346,37 @@ async fn regenerating_the_backup_codes_invalidates_the_old_ones() {
     let new = body["backup_codes"].as_array().unwrap();
     assert_eq!(new.len(), 10);
 
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
+    // The former codes stopped working, the new ones do: checked where a code is asked here.
     let (status, ..) = json_of!(
         app,
         post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": old[1] })
+            "/api/v1/user/me/2fa/disable/",
+            &json!({ "password": PASSWORD, "code": old[1] })
         )
+        .insert_header(auth.clone())
     );
-    assert_eq!(
-        status,
-        StatusCode::UNAUTHORIZED,
-        "the former codes stopped working"
-    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, ..) = json_of!(
         app,
         post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": new[0] })
+            "/api/v1/user/me/2fa/disable/",
+            &json!({ "password": PASSWORD, "code": new[0] })
         )
+        .insert_header(auth.clone())
     );
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
 #[actix_web::test]
 async fn an_administrator_reset_removes_the_factor_and_closes_the_sessions() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let (id, email) = create_account(&env.raw).await;
+    let (id, _) = create_account(&env.raw).await;
     let uid = u64::try_from(id).unwrap();
-    let auth = bearer(&env.state, uid).await;
+    let auth = bearer(uid).await;
     enrol!(app, auth);
 
-    let admin = bearer(&env.state, u64::try_from(*ADMIN_ID.get().unwrap()).unwrap()).await;
+    let admin = bearer(u64::try_from(*ADMIN_ID.get().unwrap()).unwrap()).await;
     let (status, ..) = json_of!(
         app,
         test::TestRequest::delete()
@@ -593,9 +393,7 @@ async fn an_administrator_reset_removes_the_factor_and_closes_the_sessions() {
             .insert_header(auth)
     );
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, headers, ..) = login!(app, email);
-    assert_eq!(status, StatusCode::OK);
-    assert!(headers.get("Authorization").is_some());
+    assert!(!factor_is_on(&env.raw, id).await);
 
     // Idempotent for a user without a factor, 404 for an unknown one, 403 for a non-admin.
     let (status, ..) = json_of!(
@@ -612,7 +410,7 @@ async fn an_administrator_reset_removes_the_factor_and_closes_the_sessions() {
             .insert_header(admin)
     );
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let plain = bearer(&env.state, uid).await;
+    let plain = bearer(uid).await;
     let (status, ..) = json_of!(
         app,
         test::TestRequest::delete()
@@ -623,52 +421,23 @@ async fn an_administrator_reset_removes_the_factor_and_closes_the_sessions() {
 }
 
 #[actix_web::test]
-async fn a_login_token_does_not_survive_the_reset_of_the_factor() {
-    let env = env().await;
-    let app = init_app!(env.state, env.cipher);
-    let (id, email) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
-    let (secret, _) = enrol!(app, auth);
-
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
-    sqlx::query("DELETE FROM user_totp WHERE user_id = $1")
-        .bind(id)
-        .execute(&env.raw)
-        .await
-        .unwrap();
-    let next = totp_at(&secret, step_at(now_unix()) + 1);
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": next })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-}
-
-#[actix_web::test]
 async fn the_second_factor_is_off_without_the_encryption_key() {
     std::sync::LazyLock::force(&INIT);
     let host = crate::common::own_db_url().await;
     let redis = get_shared_redis().await;
     let state = web::Data::new(AppState::new(redis.url.clone(), core_db_url().await).await);
     let raw = get_raw_pool(host).await;
-    let (id, email) = create_account(&raw).await;
+    let (id, _) = create_account(&raw).await;
     let app = test::init_service(
-        App::new()
-            .app_data(state.clone())
-            .configure(public_config)
-            .service(
-                web::scope("/api")
-                    .wrap(actix_web::middleware::from_fn(session_guard))
-                    .wrap(JwtMiddleware)
-                    .configure(config),
-            ),
+        App::new().app_data(state.clone()).service(
+            web::scope("/api")
+                .wrap(actix_web::middleware::from_fn(session_guard))
+                .wrap(JwtMiddleware)
+                .configure(config),
+        ),
     )
     .await;
-    let auth = bearer(&state, u64::try_from(id).unwrap()).await;
+    let auth = bearer(u64::try_from(id).unwrap()).await;
     let (status, ..) = json_of!(
         app,
         test::TestRequest::post()
@@ -676,77 +445,6 @@ async fn the_second_factor_is_off_without_the_encryption_key() {
             .insert_header(auth)
     );
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    // An account without a factor still logs in.
-    let (status, ..) = login!(app, email);
-    assert_eq!(status, StatusCode::OK);
-    // One that has a factor is refused (503) rather than opened without it.
-    sqlx::query("INSERT INTO user_totp (user_id, secret_encrypted, confirmed_at) VALUES ($1, '\\xdeadbeef', now())")
-        .bind(id)
-        .execute(&raw)
-        .await
-        .unwrap();
-    let (status, headers, ..) = login!(app, email);
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(headers.get("Authorization").is_none());
-}
-
-#[actix_web::test]
-async fn a_password_reset_does_not_bypass_the_second_factor() {
-    let env = env().await;
-    let app = init_app!(env.state, env.cipher);
-    let (id, email) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
-    let (secret, _) = enrol!(app, auth);
-
-    // The token the reset e-mail carries, as `forgot_password` stores it.
-    let reset_token = Uuid::new_v4().to_string();
-    env.state
-        .get_redis()
-        .secure_set_ex(
-            &format!("{reset_token}/forgot_password_email"),
-            email.clone(),
-            900,
-        )
-        .await
-        .unwrap();
-    let (status, headers, body, _) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/reset_password",
-            &json!({ "token": reset_token, "new_password": "Brand!New123", "device_info": "test" })
-        )
-    );
-    assert_eq!(
-        status,
-        StatusCode::ACCEPTED,
-        "owning the mailbox is not a second factor"
-    );
-    assert!(headers.get("Authorization").is_none());
-    assert_eq!(body["status"], json!("2fa_required"));
-
-    // The password was reset; the second step opens the session.
-    let next = totp_at(&secret, step_at(now_unix()) + 1);
-    let (status, headers, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": body["token"], "code": next })
-        )
-    );
-    assert_eq!(status, StatusCode::OK);
-    assert!(headers.get("Authorization").is_some());
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login",
-            &json!({ "email": email, "password": "Brand!New123", "device_info": "test" })
-        )
-    );
-    assert_eq!(
-        status,
-        StatusCode::ACCEPTED,
-        "the new password is the one that counts"
-    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -776,9 +474,9 @@ async fn mair_808_the_policy_is_read_and_written_by_administrators_only_and_audi
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
     let admin_id = u64::try_from(*ADMIN_ID.get().unwrap()).unwrap();
-    let admin = bearer(&env.state, admin_id).await;
+    let admin = bearer(admin_id).await;
     let (uid, _) = create_account(&env.raw).await;
-    let plain = bearer(&env.state, u64::try_from(uid).unwrap()).await;
+    let plain = bearer(u64::try_from(uid).unwrap()).await;
 
     let (status, _, body, _) = json_of!(
         app,
@@ -883,390 +581,7 @@ async fn mair_808_the_policy_is_read_and_written_by_administrators_only_and_audi
     );
 }
 
-#[actix_web::test]
-async fn mair_808_a_mandatory_policy_makes_an_agent_without_factor_enrol_before_any_session() {
-    let env = env().await;
-    let app = init_app!(env.state, env.cipher);
-    let admin = bearer(&env.state, u64::try_from(*ADMIN_ID.get().unwrap()).unwrap()).await;
-    let (id, email) = create_account(&env.raw).await;
-    let (other_id, other_email) = create_account(&env.raw).await;
-    // This agent already has a factor: the policy changes nothing for them but the 2nd step.
-    let other_auth = bearer(&env.state, u64::try_from(other_id).unwrap()).await;
-    enrol!(app, other_auth);
-
-    let (status, ..) = json_of!(app, put_policy(true, true, false, true, &admin));
-    assert_eq!(status, StatusCode::OK);
-
-    // Right password, no session: only the enrolment state and its token.
-    let (status, headers, body, _) = login!(app, email);
-    assert_eq!(status, StatusCode::ACCEPTED);
-    assert_eq!(body["status"], json!("2fa_setup_required"));
-    assert!(
-        headers.get("Authorization").is_none(),
-        "no session before the enrolment"
-    );
-    assert_eq!(
-        body["policy"],
-        json!({"totp_allowed": true, "passkey_allowed": false, "backup_codes_allowed": true}),
-        "the agent is told what the administrator allows"
-    );
-    let token = body["token"].as_str().unwrap().to_string();
-
-    // The enrolment token opens no route: it is not a JWT.
-    let (status, ..) = json_of!(
-        app,
-        test::TestRequest::get()
-            .uri("/api/v1/user/me/")
-            .insert_header(("Authorization", format!("Bearer {token}")))
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    // Nor does it finish a login, nor can the login token of someone else enrol.
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": "123456" })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/2fa/setup",
-            &json!({ "token": "unknown-token" })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (_, _, body, _) = login!(app, other_email);
-    assert_eq!(body["status"], json!("2fa_required"));
-    let login_token = body["token"].as_str().unwrap();
-    let (status, ..) = json_of!(
-        app,
-        post("/api/v1/auth/2fa/setup", &json!({ "token": login_token }))
-    );
-    assert_eq!(
-        status,
-        StatusCode::UNAUTHORIZED,
-        "a login token cannot enrol"
-    );
-
-    // Confirm before setup: nothing in progress.
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/2fa/confirm",
-            &json!({ "token": token, "code": "123456" })
-        )
-    );
-    assert_eq!(status, StatusCode::NOT_FOUND);
-
-    let (status, _, setup, _) = json_of!(
-        app,
-        post("/api/v1/auth/2fa/setup", &json!({ "token": token }))
-    );
-    assert_eq!(status, StatusCode::OK);
-    let secret = setup["secret"].as_str().unwrap().to_string();
-
-    let (status, headers, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/2fa/confirm",
-            &json!({ "token": token, "code": "000000" })
-        )
-    );
-    assert_eq!(
-        status,
-        StatusCode::UNAUTHORIZED,
-        "a wrong code enrols nothing"
-    );
-    assert!(headers.get("Authorization").is_none());
-
-    let (status, headers, body, _) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/2fa/confirm",
-            &json!({ "token": token, "code": totp_now(&secret) })
-        )
-    );
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["backup_codes"].as_array().unwrap().len(), 10);
-    assert!(body["refresh_token"].as_str().is_some());
-    let jwt = headers
-        .get("Authorization")
-        .expect("the session opens once the factor is enrolled")
-        .to_str()
-        .unwrap()
-        .to_string();
-    let (status, ..) = json_of!(
-        app,
-        test::TestRequest::get()
-            .uri("/api/v1/user/me/")
-            .insert_header(("Authorization", jwt.clone()))
-    );
-    assert_eq!(status, StatusCode::OK, "the modules are reachable");
-
-    // The token is spent; the next login asks for the code like any protected account.
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/2fa/confirm",
-            &json!({ "token": token, "code": totp_now(&secret) })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _, body, _) = login!(app, email);
-    assert_eq!(
-        (status, &body["status"]),
-        (StatusCode::ACCEPTED, &json!("2fa_required"))
-    );
-
-    // A mandatory policy forbids turning the factor off.
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/user/me/2fa/disable/",
-            &json!({ "password": PASSWORD, "code": totp_now(&secret) })
-        )
-        .insert_header(("Authorization", jwt))
-    );
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let _ = id;
-}
-
-#[actix_web::test]
-async fn mair_808_the_enrolment_token_is_burnt_after_five_wrong_codes() {
-    let env = env().await;
-    let app = init_app!(env.state, env.cipher);
-    let admin = bearer(&env.state, u64::try_from(*ADMIN_ID.get().unwrap()).unwrap()).await;
-    let (_, email) = create_account(&env.raw).await;
-    let (status, ..) = json_of!(app, put_policy(true, true, false, true, &admin));
-    assert_eq!(status, StatusCode::OK);
-
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
-    let (status, ..) = json_of!(
-        app,
-        post("/api/v1/auth/2fa/setup", &json!({ "token": token }))
-    );
-    assert_eq!(status, StatusCode::OK);
-    for _ in 0..4 {
-        let (status, ..) = json_of!(
-            app,
-            post(
-                "/api/v1/auth/2fa/confirm",
-                &json!({ "token": token, "code": "000000" })
-            )
-        );
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-    }
-    let (status, _, _, text) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/2fa/confirm",
-            &json!({ "token": token, "code": "000000" })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert!(
-        text.contains("enrolment token"),
-        "the fifth failure burns it: {text}"
-    );
-    let (status, ..) = json_of!(
-        app,
-        post("/api/v1/auth/2fa/setup", &json!({ "token": token }))
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-}
-
-#[actix_web::test]
-async fn mair_808_a_mode_removed_by_the_administrator_is_refused_at_login() {
-    let env = env().await;
-    let app = init_app!(env.state, env.cipher);
-    let admin = bearer(&env.state, u64::try_from(*ADMIN_ID.get().unwrap()).unwrap()).await;
-    let (id, email) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
-    let (secret, codes) = enrol!(app, auth);
-
-    // Backup codes no longer accepted: the TOTP code still is.
-    let (status, ..) = json_of!(app, put_policy(false, true, false, false, &admin));
-    assert_eq!(status, StatusCode::OK);
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": codes[0] })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "backup codes are removed");
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": totp_at(&secret, step_at(now_unix()) + 1) })
-        )
-    );
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "the authenticator application still works"
-    );
-
-    // The authenticator application removed (passkeys allowed instead, set in the database since
-    // the API refuses it until MAIR-810): the agent's factor no longer counts.
-    sqlx::query("UPDATE two_factor_policy SET totp_allowed = false, passkey_allowed = true")
-        .execute(&env.raw)
-        .await
-        .unwrap();
-    let (status, headers, ..) = login!(app, email);
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "optional policy: the password is enough"
-    );
-    assert!(headers.get("Authorization").is_some());
-    sqlx::query("UPDATE two_factor_policy SET required = true")
-        .execute(&env.raw)
-        .await
-        .unwrap();
-    let (status, headers, body, _) = login!(app, email);
-    assert_eq!(status, StatusCode::ACCEPTED);
-    assert_eq!(
-        body["status"],
-        json!("2fa_setup_required"),
-        "mandatory policy: they must enrol another mode"
-    );
-    assert!(headers.get("Authorization").is_none());
-}
-
-#[actix_web::test]
-async fn mair_808_a_mandatory_policy_without_encryption_key_refuses_the_login() {
-    std::sync::LazyLock::force(&INIT);
-    let host = crate::common::own_db_url().await;
-    let redis = get_shared_redis().await;
-    let state = web::Data::new(AppState::new(redis.url.clone(), core_db_url().await).await);
-    let raw = get_raw_pool(host).await;
-    let (_, email) = create_account(&raw).await;
-    sqlx::query("UPDATE two_factor_policy SET required = true")
-        .execute(&raw)
-        .await
-        .unwrap();
-    let app = test::init_service(
-        App::new()
-            .app_data(state.clone())
-            .configure(public_config)
-            .service(
-                web::scope("/api")
-                    .wrap(actix_web::middleware::from_fn(session_guard))
-                    .wrap(JwtMiddleware)
-                    .configure(config),
-            ),
-    )
-    .await;
-    let (status, headers, ..) = login!(app, email);
-    assert_eq!(
-        status,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "never a session without the factor the policy requires"
-    );
-    assert!(headers.get("Authorization").is_none());
-}
-
-#[actix_web::test]
-async fn mair_808_setup_refused_when_the_factor_got_active() {
-    let env = env().await;
-    let app = init_app!(env.state, env.cipher);
-    let admin = bearer(&env.state, u64::try_from(*ADMIN_ID.get().unwrap()).unwrap()).await;
-    let (id, email) = create_account(&env.raw).await;
-    let (status, ..) = json_of!(app, put_policy(true, true, false, true, &admin));
-    assert_eq!(status, StatusCode::OK);
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
-
-    // The agent enrols through their own account meanwhile (another session, an administrator).
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
-    enrol!(app, auth);
-
-    let (status, ..) = json_of!(
-        app,
-        post("/api/v1/auth/2fa/setup", &json!({ "token": token }))
-    );
-    assert_eq!(
-        status,
-        StatusCode::CONFLICT,
-        "the pending secret of an active factor is never replaced"
-    );
-}
-
 // --- Review of MAIR-805 (CodeRabbit on the first pull request): one test per defect fixed. ---
-
-fn login_key(token: &str) -> String {
-    format!("2fa_login/{token}")
-}
-
-#[actix_web::test]
-async fn mair_805_a_wrong_code_does_not_extend_the_login_token_lifetime() {
-    let env = env().await;
-    let redis = env.state.get_redis();
-    let token = two_factor::begin_login(redis, 4242, "test").await.unwrap();
-    // A token that is 200 seconds old: 100 seconds left of its five minutes.
-    let aged = PendingLogin {
-        user_id: 4242,
-        device_info: "test".to_string(),
-        failures: 0,
-        expires_at: now_unix() + 100,
-    };
-    redis
-        .set_ex(
-            &login_key(&token),
-            serde_json::to_string(&aged).unwrap(),
-            100,
-        )
-        .await
-        .unwrap();
-
-    let burnt = two_factor::record_login_failure(redis, &token, aged.clone()).await;
-    assert!(!burnt);
-    let after = two_factor::read_login(redis, &token).await.unwrap();
-    assert_eq!(after.failures, 1);
-    assert_eq!(
-        after.expires_at, aged.expires_at,
-        "a wrong code must not give the token a new five minutes"
-    );
-
-    // Past its deadline the token is refused even while the key is still there, and a wrong
-    // code on it burns it.
-    let expired = PendingLogin {
-        expires_at: now_unix() - 1,
-        ..aged
-    };
-    redis
-        .set_ex(
-            &login_key(&token),
-            serde_json::to_string(&expired).unwrap(),
-            60,
-        )
-        .await
-        .unwrap();
-    assert!(two_factor::read_login(redis, &token).await.is_none());
-    assert!(two_factor::record_login_failure(redis, &token, expired).await);
-}
-
-#[actix_web::test]
-async fn mair_805_two_requests_cannot_both_spend_the_login_token() {
-    let env = env().await;
-    let redis = env.state.get_redis();
-    let token = two_factor::begin_login(redis, 4243, "test").await.unwrap();
-    let (a, b) = tokio::join!(
-        two_factor::consume_login(redis, &token),
-        two_factor::consume_login(redis, &token)
-    );
-    let winners = [a.unwrap(), b.unwrap()].iter().filter(|won| **won).count();
-    assert_eq!(winners, 1, "exactly one request gets the session");
-    assert!(two_factor::read_login(redis, &token).await.is_none());
-    assert!(!two_factor::consume_login(redis, &token).await.unwrap());
-}
 
 #[actix_web::test]
 async fn mair_805_the_step_and_the_confirmation_are_bound_to_the_secret_that_was_checked() {
@@ -1274,7 +589,7 @@ async fn mair_805_the_step_and_the_confirmation_are_bound_to_the_secret_that_was
     let app = init_app!(env.state, env.cipher);
     let (id, _) = create_account(&env.raw).await;
     let uid = u64::try_from(id).unwrap();
-    let auth = bearer(&env.state, uid).await;
+    let auth = bearer(uid).await;
     let db = env.state.get_smart_db();
 
     let (status, ..) = json_of!(
@@ -1339,7 +654,7 @@ async fn mair_805_a_reset_waits_for_the_login_that_holds_the_factor() {
     let app = init_app!(env.state, env.cipher);
     let (id, _) = create_account(&env.raw).await;
     let uid = u64::try_from(id).unwrap();
-    let auth = bearer(&env.state, uid).await;
+    let auth = bearer(uid).await;
     enrol!(app, auth);
     let db = env.state.get_smart_db();
 
@@ -1377,7 +692,7 @@ async fn mair_805_two_regenerations_leave_ten_backup_codes() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
     let (id, _) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
+    let auth = bearer(u64::try_from(id).unwrap()).await;
     let (_, codes) = enrol!(app, auth);
 
     let (first, second) = tokio::join!(
@@ -1426,23 +741,22 @@ async fn mair_805_a_retried_reset_publishes_the_revocations_the_first_one_missed
     let app = init_app!(env.state, env.cipher);
     let (id, _) = create_account(&env.raw).await;
     let uid = u64::try_from(id).unwrap();
-    let auth = bearer(&env.state, uid).await;
+    let auth = bearer(uid).await;
     enrol!(app, auth);
 
     // A session revoked by an earlier attempt whose publication to Redis failed: closed in the
     // table, absent from the revocation list, and no longer "active" for the revoke query.
     let missed = Uuid::new_v4();
-    env.state
-        .get_smart_db()
-        .execute(CreateSessionQueryView::with_id(
-            missed,
-            uid,
-            &core_api::refresh_token::hash(&format!("2fa_{}", Uuid::new_v4())),
-            "earlier_attempt",
-            std::net::IpAddr::from([0, 0, 0, 0]),
-        ))
-        .await
-        .unwrap();
+    CreateSessionQueryView::with_id(
+        missed,
+        uid,
+        &core_api::refresh_token::hash(&format!("2fa_{}", Uuid::new_v4())),
+        "earlier_attempt",
+        std::net::IpAddr::from([0, 0, 0, 0]),
+    )
+    .open()
+    .await
+    .unwrap();
     sqlx::query("UPDATE sessions SET revoked_at = now() WHERE id = $1")
         .bind(missed)
         .execute(&env.raw)
@@ -1454,7 +768,7 @@ async fn mair_805_a_retried_reset_publishes_the_revocations_the_first_one_missed
             .unwrap()
     );
 
-    let admin = bearer(&env.state, u64::try_from(*ADMIN_ID.get().unwrap()).unwrap()).await;
+    let admin = bearer(u64::try_from(*ADMIN_ID.get().unwrap()).unwrap()).await;
     let (status, ..) = json_of!(
         app,
         test::TestRequest::delete()
@@ -1471,156 +785,19 @@ async fn mair_805_a_retried_reset_publishes_the_revocations_the_first_one_missed
 }
 
 #[actix_web::test]
-async fn mair_805_a_password_reset_changes_nothing_when_the_second_factor_cannot_be_checked() {
+async fn mair_806_the_account_routes_do_not_tell_a_spent_backup_code_apart() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let (id, email) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
-    enrol!(app, auth);
-    let hash_before: String = sqlx::query_scalar("SELECT password FROM users WHERE id = $1")
-        .bind(id)
-        .fetch_one(&env.raw)
-        .await
-        .unwrap();
-
-    // The same instance without `TOTP_ENCRYPTION_KEY`.
-    let keyless = test::init_service(
-        App::new()
-            .app_data(env.state.clone())
-            .configure(public_config)
-            .service(
-                web::scope("/api")
-                    .wrap(actix_web::middleware::from_fn(session_guard))
-                    .wrap(JwtMiddleware)
-                    .configure(config),
-            ),
-    )
-    .await;
-    let reset_token = Uuid::new_v4().to_string();
-    let key = format!("{reset_token}/forgot_password_email");
-    env.state
-        .get_redis()
-        .secure_set_ex(&key, email.clone(), 900)
-        .await
-        .unwrap();
-    let (status, headers, ..) = json_of!(
-        keyless,
-        post(
-            "/api/v1/auth/reset_password",
-            &json!({ "token": reset_token, "new_password": "Brand!New123", "device_info": "test" })
-        )
-    );
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(headers.get("Authorization").is_none());
-
-    let hash_after: String = sqlx::query_scalar("SELECT password FROM users WHERE id = $1")
-        .bind(id)
-        .fetch_one(&env.raw)
-        .await
-        .unwrap();
-    assert_eq!(hash_before, hash_after, "the password is untouched");
-    let open: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM sessions WHERE user_id = $1 AND revoked_at IS NULL",
-    )
-    .bind(id)
-    .fetch_one(&env.raw)
-    .await
-    .unwrap();
-    assert!(open >= 1, "the sessions are not revoked");
-    assert!(
-        env.state
-            .get_redis()
-            .secure_get::<String>(&key)
-            .await
-            .unwrap()
-            .is_some(),
-        "the reset token is kept: the agent retries once the instance is configured"
-    );
-}
-
-#[actix_web::test]
-async fn mair_806_a_spent_backup_code_has_its_own_answer_and_counts_as_a_failure() {
-    let env = env().await;
-    let app = init_app!(env.state, env.cipher);
-    let (id, email) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
+    let (id, _) = create_account(&env.raw).await;
+    let auth = bearer(u64::try_from(id).unwrap()).await;
     let (_, codes) = enrol!(app, auth);
 
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": codes[0] })
-        )
-    );
-    assert_eq!(status, StatusCode::OK);
-
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
-    // A well-formed code that was never issued stays the generic refusal.
-    let (status, _, _, text) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": "zzzz-zzzz" })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(text, "Invalid verification code.");
-    // The spent code is told apart, in any typing of it, on every attempt up to the burn.
-    for attempt in 2..=4 {
-        let (status, _, _, text) = json_of!(
-            app,
-            post(
-                "/api/v1/auth/login/2fa",
-                &json!({ "token": token, "code": codes[0].to_uppercase() })
-            )
-        );
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "attempt {attempt}");
-        assert_eq!(text, "Backup code already used.", "attempt {attempt}");
-    }
-    // The fifth failure burns the token, whatever its kind.
-    let (status, _, _, text) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": codes[0] })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(text, "Invalid or expired login token.");
-    // An unspent backup code no longer works on the burnt token.
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": codes[1] })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-}
-
-#[actix_web::test]
-async fn mair_806_only_the_sign_in_tells_a_spent_backup_code_apart() {
-    let env = env().await;
-    let app = init_app!(env.state, env.cipher);
-    let (id, email) = create_account(&env.raw).await;
-    let auth = bearer(&env.state, u64::try_from(id).unwrap()).await;
-    let (_, codes) = enrol!(app, auth);
-
-    // The sign-in spends the first code.
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": codes[0] })
-        )
-    );
-    assert_eq!(status, StatusCode::OK);
+    // A sign-in spent the codes (the authentication API marks them, it never deletes them).
+    sqlx::query("UPDATE user_backup_codes SET used_at = now() WHERE user_id = $1")
+        .bind(id)
+        .execute(&env.raw)
+        .await
+        .unwrap();
 
     // The account routes refuse it like any code that matches nothing: same status, same body, no hint.
     for path in [
@@ -1648,65 +825,28 @@ async fn mair_806_only_the_sign_in_tells_a_spent_backup_code_apart() {
             "{path}: {spent_text}"
         );
     }
-
-    // A code replaced by a regeneration is not a spent code: the sign-in answers the generic refusal.
-    let (status, ..) = json_of!(
-        app,
-        post(
-            "/api/v1/user/me/2fa/backup-codes/",
-            &json!({ "code": codes[1] })
-        )
-        .insert_header(auth.clone())
-    );
-    assert_eq!(status, StatusCode::OK);
-    let (_, _, body, _) = login!(app, email);
-    let token = body["token"].as_str().unwrap().to_string();
-    let (status, _, _, text) = json_of!(
-        app,
-        post(
-            "/api/v1/auth/login/2fa",
-            &json!({ "token": token, "code": codes[2] })
-        )
-    );
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(text, "Invalid verification code.");
 }
 
 #[actix_web::test]
-async fn mair_809_the_enrolment_answer_follows_the_policy_and_the_second_step_carries_none() {
+async fn mair_808_a_mandatory_policy_forbids_turning_the_factor_off() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let admin = bearer(&env.state, u64::try_from(*ADMIN_ID.get().unwrap()).unwrap()).await;
-    let (_, email) = create_account(&env.raw).await;
-    let (other_id, other_email) = create_account(&env.raw).await;
-    let other_auth = bearer(&env.state, u64::try_from(other_id).unwrap()).await;
-    enrol!(app, other_auth);
+    let (id, _) = create_account(&env.raw).await;
+    let auth = bearer(u64::try_from(id).unwrap()).await;
+    let (_, codes) = enrol!(app, auth);
+    sqlx::query("UPDATE two_factor_policy SET required = true")
+        .execute(&env.raw)
+        .await
+        .unwrap();
 
-    // Backup codes not allowed: the front must not show any.
-    let (status, ..) = json_of!(app, put_policy(true, true, false, false, &admin));
-    assert_eq!(status, StatusCode::OK);
-    let (status, _, body, _) = login!(app, email);
-    assert_eq!(status, StatusCode::ACCEPTED);
-    assert_eq!(body["status"], json!("2fa_setup_required"));
-    assert_eq!(
-        body["policy"],
-        json!({"totp_allowed": true, "passkey_allowed": false, "backup_codes_allowed": false})
+    let (status, ..) = json_of!(
+        app,
+        post(
+            "/api/v1/user/me/2fa/disable/",
+            &json!({ "password": PASSWORD, "code": codes[0] })
+        )
+        .insert_header(auth)
     );
-
-    // The same policy, but an agent who already has a factor: the second step, with no policy.
-    let (status, _, body, _) = login!(app, other_email);
-    assert_eq!(status, StatusCode::ACCEPTED);
-    assert_eq!(body["status"], json!("2fa_required"));
-    assert!(
-        body.get("policy").is_none(),
-        "only the enrolment answer carries the policy"
-    );
-
-    // Optional policy: a password is enough, no enrolment state at all.
-    let (status, ..) = json_of!(app, put_policy(false, true, false, true, &admin));
-    assert_eq!(status, StatusCode::OK);
-    let (status, headers, body, _) = login!(app, email);
-    assert_eq!(status, StatusCode::OK);
-    assert!(headers.get("Authorization").is_some());
-    assert!(body.get("policy").is_none());
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(factor_is_on(&env.raw, id).await);
 }

@@ -1,7 +1,5 @@
-use core_api::database::sessions::{
-    create_session::CreateSessionQueryView, get_sessions_by_user::GetSessionsByUserQueryView,
-    Session,
-};
+use crate::common::sessions::CreateSessionQueryView;
+use core_api::database::sessions::{get_sessions_by_user::GetSessionsByUserQueryView, Session};
 use mairie360_api_lib::database::query_views::IsSessionTokenValidQueryView;
 
 use crate::common::get_pool;
@@ -11,14 +9,14 @@ async fn test_get_sessions_by_user() {
     let pool = get_pool().await;
 
     // Create a session
-    let _ = pool
-        .execute(CreateSessionQueryView::new(
-            1,
-            "test_get_sessions_by_user",
-            "any_device",
-            std::net::IpAddr::from([0, 0, 0, 0]),
-        ))
-        .await;
+    let _ = CreateSessionQueryView::new(
+        1,
+        "test_get_sessions_by_user",
+        "any_device",
+        std::net::IpAddr::from([0, 0, 0, 0]),
+    )
+    .open()
+    .await;
 
     let _: bool = pool
         .fetch_scalar(&IsSessionTokenValidQueryView::new(
@@ -42,14 +40,14 @@ async fn test_get_sessions_by_unknow_user() {
     let pool = get_pool().await;
 
     // Create a session
-    let _ = pool
-        .execute(CreateSessionQueryView::new(
-            1,
-            "test_get_sessions_by_user",
-            "any_device",
-            std::net::IpAddr::from([0, 0, 0, 0]),
-        ))
-        .await;
+    let _ = CreateSessionQueryView::new(
+        1,
+        "test_get_sessions_by_user",
+        "any_device",
+        std::net::IpAddr::from([0, 0, 0, 0]),
+    )
+    .open()
+    .await;
 
     let _: bool = pool
         .fetch_scalar(&IsSessionTokenValidQueryView::new(

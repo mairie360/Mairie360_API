@@ -5,8 +5,11 @@ pub mod fake_resend;
 mod get_raw_pool;
 pub use get_raw_pool::get_raw_pool;
 pub mod acl_redis;
+pub mod password_check;
 pub mod roles;
 pub mod session_tokens;
+#[allow(dead_code)]
+pub mod sessions;
 pub mod users;
 
 /// URL of the Redis shared by the test binary (one container): every sign-in and refresh publishes its

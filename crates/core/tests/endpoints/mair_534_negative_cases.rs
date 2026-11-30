@@ -5,8 +5,8 @@ use crate::common::{
     core_db_url, get_pool, get_raw_pool, users::create_user, users::unique_marker,
 };
 use actix_web::{http::StatusCode, test, web, App};
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use core_api::refresh_token;
 use mairie360_api_lib::jwt_manager::generate_jwt;
 use mairie360_api_lib::test_setup::queries_setup::ADMIN_ID;
@@ -21,15 +21,12 @@ static INIT: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
 macro_rules! init_app {
     ($state:expr) => {
         test::init_service(
-            App::new()
-                .app_data($state.clone())
-                .configure(public_config)
-                .service(
-                    web::scope("/api")
-                        .wrap(actix_web::middleware::from_fn(session_guard))
-                        .wrap(JwtMiddleware)
-                        .configure(config),
-                ),
+            App::new().app_data($state.clone()).service(
+                web::scope("/api")
+                    .wrap(actix_web::middleware::from_fn(session_guard))
+                    .wrap(JwtMiddleware)
+                    .configure(config),
+            ),
         )
         .await
     };
@@ -188,18 +185,15 @@ async fn a_user_cannot_revoke_the_session_of_another_user() {
     let owner = create_user(&pool, "Owner", &unique_marker("rev")).await;
     let intruder = create_user(&pool, "Intruder", &unique_marker("rev")).await;
     let token = format!("revoke_other_{}", uuid::Uuid::new_v4());
-    state
-        .get_smart_db()
-        .execute(
-            core_api::database::sessions::create_session::CreateSessionQueryView::new(
-                u64::try_from(owner).unwrap(),
-                &refresh_token::hash(&token),
-                "owner_device",
-                std::net::IpAddr::from([0, 0, 0, 0]),
-            ),
-        )
-        .await
-        .unwrap();
+    crate::common::sessions::CreateSessionQueryView::new(
+        u64::try_from(owner).unwrap(),
+        &refresh_token::hash(&token),
+        "owner_device",
+        std::net::IpAddr::from([0, 0, 0, 0]),
+    )
+    .open()
+    .await
+    .unwrap();
     let intruder_jwt = generate_jwt(&intruder.to_string(), "user").unwrap();
     let revoke = |jwt: &str| {
         test::TestRequest::post()

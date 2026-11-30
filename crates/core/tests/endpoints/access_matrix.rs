@@ -3,12 +3,12 @@
 //! member of the instance when the matrix grants it): an allowed caller never gets 401 / 403,
 //! any other caller gets 403, and nobody gets in without a session.
 
-use crate::common::get_raw_pool;
+use crate::common::sessions::CreateSessionQueryView;
+use crate::common::{core_db_url, get_raw_pool};
 use actix_web::{http::StatusCode, test, web, App};
-use core_api::database::sessions::create_session::CreateSessionQueryView;
 use core_api::endpoints::session_guard::session_guard;
 use core_api::endpoints::swagger::ApiDoc;
-use core_api::endpoints::{config, health, public_config, ready};
+use core_api::endpoints::{config, health, ready};
 use core_api::session_jwt::{generate_session_jwt, user_role_name};
 use mairie360_api_lib::password::hash_password;
 use mairie360_api_lib::test_setup::queries_setup::ADMIN_ID;
@@ -125,9 +125,9 @@ macro_rules! init_app {
         test::init_service(
             App::new()
                 .app_data($state.clone())
+                .app_data(crate::common::password_check::password_check().await)
                 .service(health::health)
                 .service(ready::ready)
-                .configure(public_config)
                 .service(
                     web::scope("/api")
                         .wrap(actix_web::middleware::from_fn(session_guard))
@@ -169,17 +169,16 @@ async fn user_with_role(raw: &PgPool, role: &str) -> u64 {
 async fn session(state: &AppState, user_id: u64) -> (String, String) {
     let session_id = Uuid::new_v4();
     let refresh_token = format!("matrix_{session_id}");
-    state
-        .get_smart_db()
-        .execute(CreateSessionQueryView::with_id(
-            session_id,
-            user_id,
-            &core_api::refresh_token::hash(&refresh_token),
-            "matrix",
-            std::net::IpAddr::from([0, 0, 0, 0]),
-        ))
-        .await
-        .unwrap();
+    CreateSessionQueryView::with_id(
+        session_id,
+        user_id,
+        &core_api::refresh_token::hash(&refresh_token),
+        "matrix",
+        std::net::IpAddr::from([0, 0, 0, 0]),
+    )
+    .open()
+    .await
+    .unwrap();
     (
         format!(
             "Bearer {}",
@@ -328,7 +327,7 @@ async fn every_role_gets_what_the_matrix_says() {
     std::env::remove_var("DIRECTORY_GUEST_ACCESS");
     let host = crate::common::own_db_url().await;
     let (_redis, redis) = start_redis_container().await;
-    let state = web::Data::new(AppState::new(redis.url.clone(), host.clone()).await);
+    let state = web::Data::new(AppState::new(redis.url.clone(), core_db_url().await).await);
     let raw = get_raw_pool(host.clone()).await;
     let app = init_app!(state);
     let spec = spec();
@@ -430,7 +429,7 @@ async fn the_directory_can_be_closed_to_guests() {
     std::env::set_var("JWT_TIMEOUT", "3600");
     let host = crate::common::own_db_url().await;
     let (_redis, redis) = start_redis_container().await;
-    let state = web::Data::new(AppState::new(redis.url.clone(), host.clone()).await);
+    let state = web::Data::new(AppState::new(redis.url.clone(), core_db_url().await).await);
     let raw = get_raw_pool(host.clone()).await;
     let app = init_app!(state);
     let guest = user_with_role(&raw, "Guest").await;

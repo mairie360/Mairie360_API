@@ -2,13 +2,11 @@ use super::view::{
     BackupCodesView, DisableTwoFactorView, TwoFactorCodeView, TwoFactorSetupView,
     TwoFactorStatusView,
 };
-use crate::database::auth::user_password::{GetUserPasswordQueryView, UserPassword};
-use crate::database::ids::id_to_sql;
+use crate::auth_client::PasswordCheck;
 use crate::database::second_factor::{
     AccountEmail, ConfirmTotpQueryView, DeleteBackupCodesQueryView, DeleteTotpQueryView,
     GetAccountEmailQueryView, GetTotpQueryView, StartTotpEnrolmentQueryView, TotpRecord, Written,
 };
-use crate::endpoints::v1::auth::login::endpoint::is_password_valid;
 use crate::endpoints::validation::ValidatedJson;
 use crate::rate_limit::{too_many_requests_response, user_key, RateLimits};
 use crate::second_factor::{self, SecretCipher};
@@ -471,6 +469,7 @@ pub async fn confirm_two_factor(
 #[post("/2fa/disable/")]
 pub async fn disable_two_factor(
     state: web::Data<AppState>,
+    checker: web::Data<PasswordCheck>,
     auth_user: AuthenticatedUser,
     payload: ValidatedJson<DisableTwoFactorView>,
     secrets: Option<web::Data<SecretCipher>>,
@@ -494,14 +493,14 @@ pub async fn disable_two_factor(
     {
         return Err(TwoFactorError::NotEnabled);
     }
-    let stored: UserPassword = db
-        .fetch_one(&GetUserPasswordQueryView::new(auth_user.id))
+    // The authentication API compares the password with the hash: this API cannot read it.
+    let password_ok = checker
+        .is_password_of(auth_user.id, payload.password())
         .await
-        .map_err(|e| db_error("read the password", &e))?;
-    let password_ok = match stored.password() {
-        Some(hash) => is_password_valid(id_to_sql(auth_user.id), payload.password(), hash).await,
-        None => false,
-    };
+        .map_err(|e| {
+            tracing::error!("Disable the second factor: {e}");
+            TwoFactorError::DatabaseError
+        })?;
     // A wrong password must not spend a code: the agent keeps their backup codes.
     if !password_ok {
         return Err(TwoFactorError::InvalidCredentials);

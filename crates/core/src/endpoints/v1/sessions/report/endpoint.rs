@@ -4,13 +4,12 @@
 //! The fronts' Next.js proxies see the browser's address and its device proof, which the APIs do not: they
 //! compare them with the session (`cnf.jkt`, `net` claims of the JWT) and report what they found through
 //! BFF_user, with the session's own JWT. Database logs the use, closes the session for `certain` and
-//! `possible`, and queues one alert per session and level; Core publishes the revocation to every API and
-//! e-mails the alert (`session_alerts`).
+//! `possible`, and queues one alert per session and level; this API publishes the revocation to every API,
+//! and the authentication API e-mails the alert (its sweep picks the queued ones up within a minute).
 
 use crate::database::security_alerts::{
     ReportOutcome, ReportSuspiciousSessionQueryView, SuspicionLevel,
 };
-use crate::emails::AccountEmails;
 use crate::endpoints::db_error;
 use crate::endpoints::validation::{check_description, Validate, ValidatedJson, ValidationError};
 use crate::session_jwt::current_session_id;
@@ -152,7 +151,6 @@ pub async fn report_session_use(
     request: HttpRequest,
     body: ValidatedJson<ReportSessionView>,
     state: web::Data<AppState>,
-    emails: Option<web::Data<AccountEmails>>,
 ) -> Result<impl Responder, ReportSessionError> {
     let session_id = current_session_id(&request).ok_or(ReportSessionError::NoSession)?;
     let report = body.into_inner();
@@ -192,7 +190,6 @@ pub async fn report_session_use(
             level = report.level.as_sql(),
             "Session used from another device: closed and alert queued"
         );
-        crate::session_alerts::spawn_delivery(&state, emails.as_ref());
     }
     Ok(HttpResponse::Ok().json(ReportSessionResponse {
         revoked: outcome.revoked,

@@ -8,9 +8,9 @@ use crate::common::{
     core_db_url, get_pool, get_raw_pool, users::create_user, users::unique_marker,
 };
 use actix_web::{http::Method, http::StatusCode, test, web, App};
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
 use core_api::endpoints::swagger::ApiDoc;
-use core_api::endpoints::{config, public_config};
 use jsonwebtoken::{decode_header, encode, Algorithm, EncodingKey, Header};
 use mairie360_api_lib::jwt_manager::{generate_jwt, Claims};
 use mairie360_api_lib::test_setup::http_setup::init_test_jwt_env;
@@ -27,7 +27,7 @@ static INIT: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
     std::env::set_var("JWT_TIMEOUT", "3600");
 });
 
-/// Same wiring as `main.rs`: public routes, then the `/api` scope behind `JwtMiddleware`.
+/// Same wiring as `main.rs`: the `/api` scope behind `JwtMiddleware`.
 macro_rules! init_app {
     ($state:expr) => {
         test::init_service(
@@ -44,7 +44,8 @@ macro_rules! init_app {
                 .app_data(web::Data::new(
                     core_api::passkeys::Passkeys::new("localhost", "https://localhost").unwrap(),
                 ))
-                .configure(public_config)
+                // The routes that require the current password ask the authentication API.
+                .app_data(crate::common::password_check::password_check().await)
                 .service(
                     web::scope("/api")
                         .wrap(actix_web::middleware::from_fn(session_guard))
@@ -505,34 +506,15 @@ async fn sessions_of_another_user_are_not_listed() {
     }
 }
 
-/// The sweeps above only see the operations that declare `jwt` (MAIR-474): the public ones are
-/// pinned here, so an operation published without `jwt` by mistake fails instead of being skipped.
+/// The sweeps above only see the operations that declare `jwt` (MAIR-474): none is public here
+/// (the public routes belong to the authentication API), so an operation published without `jwt`
+/// by mistake fails instead of being skipped.
 #[tokio::test]
-async fn only_the_authentication_routes_are_public() {
-    let mut public: Vec<String> = published_operations(1)
+async fn no_operation_is_public() {
+    let public: Vec<String> = published_operations(1)
         .into_iter()
         .filter(|(_, _, secured)| !secured)
         .map(|(method, uri, _)| format!("{method} {uri}"))
         .collect();
-    public.sort();
-    assert_eq!(
-        public,
-        [
-            "GET /api/v1/auth/jwks",
-            "POST /api/v1/auth/2fa/confirm",
-            "POST /api/v1/auth/2fa/setup",
-            "POST /api/v1/auth/confirm_email",
-            "POST /api/v1/auth/force_change_password",
-            "POST /api/v1/auth/forgot_password",
-            "POST /api/v1/auth/login",
-            "POST /api/v1/auth/login/2fa",
-            "POST /api/v1/auth/logout",
-            "POST /api/v1/auth/passkey",
-            "POST /api/v1/auth/passkey/options",
-            "POST /api/v1/auth/passkey/setup",
-            "POST /api/v1/auth/passkey/setup/options",
-            "POST /api/v1/auth/reset_password",
-            "POST /api/v1/sessions/refresh",
-        ]
-    );
+    assert!(public.is_empty(), "{public:?}");
 }

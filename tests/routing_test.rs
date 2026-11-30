@@ -21,8 +21,6 @@ async fn every_published_operation_is_routed() {
             .app_data(web::Data::new(state))
             .service(health::health)
             .service(health::ready)
-            // Like `main.rs`: the session refresh needs no JWT and sits before the scope.
-            .configure(core_api::endpoints::public_config)
             .service(web::scope("/api").configure(config))
             .default_service(web::to(HttpResponse::ImATeapot)),
     )

@@ -19,7 +19,7 @@ export IMAGE_REF
 echo "==> API image under test: $IMAGE_REF"
 
 # Fresh Ed25519 key pair for this run: the API gets its public key, the runners tokens signed with
-# it like Core signs them (MAIR-680, test_secrets.sh).
+# it like the authentication API signs them (MAIR-680, test_secrets.sh).
 # shellcheck source=test_secrets.sh
 source "$(dirname "$0")/test_secrets.sh" || exit 1
 # Tokens of the seeded callers of the k6 handlers (k6 cannot sign Ed25519): the Admin, users 2, 3 and 4

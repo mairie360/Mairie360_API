@@ -1,6 +1,5 @@
-use core_api::database::sessions::{
-    create_session::CreateSessionQueryView, revoke_session_by_token::RevokeSessionByTokenQueryView,
-};
+use crate::common::sessions::CreateSessionQueryView;
+use core_api::database::sessions::revoke_session_by_token::RevokeSessionByTokenQueryView;
 use mairie360_api_lib::{database::query_views::IsSessionTokenValidQueryView, error::ApiLibError};
 
 use crate::common::get_pool;
@@ -10,14 +9,14 @@ async fn test_revoke_session_with_token() {
     let pool = get_pool().await;
 
     // Create a session
-    let _ = pool
-        .execute(CreateSessionQueryView::new(
-            1,
-            "test_revoke_session_with_token",
-            "any_device",
-            std::net::IpAddr::from([0, 0, 0, 1]),
-        ))
-        .await;
+    let _ = CreateSessionQueryView::new(
+        1,
+        "test_revoke_session_with_token",
+        "any_device",
+        std::net::IpAddr::from([0, 0, 0, 1]),
+    )
+    .open()
+    .await;
 
     let is_valid: bool = pool
         .fetch_scalar(&IsSessionTokenValidQueryView::new(
@@ -51,19 +50,20 @@ async fn test_revoke_session_with_token() {
     assert!(!is_valid);
 }
 
-/// MAIR-125 : avec la version patch de la lib, un refresh token reste valide quand l'IP du client
-/// a changé depuis le login. Échoue tant que `mairie360_api_lib` n'est pas mis à jour.
+/// MAIR-125: a refresh token stays valid when the address of the client changed since the
+/// sign-in.
 #[tokio::test]
 async fn test_session_token_valid_after_ip_change() {
     let pool = get_pool().await;
     let token = format!("session_token_ip_change_{}", uuid::Uuid::new_v4());
 
-    pool.execute(CreateSessionQueryView::new(
+    CreateSessionQueryView::new(
         1,
         &token,
         "any_device",
         std::net::IpAddr::from([192, 168, 1, 10]),
-    ))
+    )
+    .open()
     .await
     .unwrap();
 

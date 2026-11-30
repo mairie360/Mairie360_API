@@ -1,19 +1,11 @@
-//! MAIR-267: under the chart's Redis ACL (`core-api` may only use `~core-api:*` and
-//! `revoked:*`), Core's one-time tokens are written as `core-api:<key>` with a TTL, and the
-//! forgot-password and first-connection flows work end to end.
+//! MAIR-267: under the chart's Redis ACL (`core-api` may only use `~core-api:*`, `revoked:*` and
+//! `session:*`), the revocation list is written without the `core-api:` prefix, with a TTL.
 
 use crate::common::acl_redis::AclRedis;
-use crate::common::{
-    core_db_url, get_pool, get_raw_pool, users::create_user, users::unique_marker,
-};
-use actix_web::{http::StatusCode, test, web, App};
-use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
-use core_api::redis_keys::{FIRST_CONNECTION_TTL_SECONDS, FORGOT_PASSWORD_TTL_SECONDS};
-use mairie360_api_lib::test_setup::queries_setup::SEED_PASSWORD;
-use mairie360_api_lib::{security::JwtMiddleware, state::AppState};
+use crate::common::core_db_url;
+use actix_web::web;
+use mairie360_api_lib::state::AppState;
 use redis::Commands;
-use serde_json::{json, Value};
 use serial_test::serial;
 
 static INIT: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
@@ -41,33 +33,6 @@ impl Drop for RedisUrlGuard {
     }
 }
 
-macro_rules! init_app {
-    ($state:expr) => {
-        test::init_service(
-            App::new()
-                .app_data($state.clone())
-                .app_data(crate::common::fake_resend::account_emails())
-                .configure(public_config)
-                .service(
-                    web::scope("/api")
-                        .wrap(actix_web::middleware::from_fn(session_guard))
-                        .wrap(JwtMiddleware)
-                        .configure(config),
-                ),
-        )
-        .await
-    };
-}
-
-macro_rules! call {
-    ($app:expr, $req:expr) => {{
-        let resp = test::call_service(&$app, $req).await;
-        let status = resp.status();
-        let body = test::read_body(resp).await;
-        (status, String::from_utf8_lossy(&body).to_string())
-    }};
-}
-
 /// TTL of `key` in `1..=max`.
 fn assert_ttl(conn: &mut redis::Connection, key: &str, max: u64) {
     let ttl: i64 = conn.ttl(key).unwrap();
@@ -75,134 +40,6 @@ fn assert_ttl(conn: &mut redis::Connection, key: &str, max: u64) {
         ttl > 0 && ttl.unsigned_abs() <= max,
         "{key}: ttl = {ttl} (max {max})"
     );
-}
-
-async fn email_of(host: &str, user_id: i32) -> String {
-    sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
-        .bind(user_id)
-        .fetch_one(&get_raw_pool(host.to_string()).await)
-        .await
-        .unwrap()
-}
-
-#[tokio::test]
-#[serial(process_env, fake_resend)]
-async fn forgot_password_flow_works_under_the_acl() {
-    std::sync::LazyLock::force(&INIT);
-    let host = crate::common::own_db_url().await;
-    let redis = AclRedis::start().await;
-    let _env = RedisUrlGuard::set(&redis.url_as("core-api"));
-
-    let state = web::Data::new(AppState::new(redis.url_as("core-api"), core_db_url().await).await);
-    let app = init_app!(state);
-    let pool = get_pool().await;
-    let user = create_user(&pool, "Forgot", &unique_marker("acl")).await;
-    let email = email_of(&host, user).await;
-
-    let (status, body) = call!(
-        app,
-        test::TestRequest::post()
-            .uri("/api/v1/auth/forgot_password")
-            .set_json(json!({ "email": email }))
-            .to_request()
-    );
-    assert_eq!(status, StatusCode::OK, "{body}");
-
-    let mut admin = redis.admin();
-    let token_key = format!("core-api:{email}/forgot_password_token");
-    let token: String = admin.get(&token_key).expect("prefixed token key");
-    assert_ttl(&mut admin, &token_key, FORGOT_PASSWORD_TTL_SECONDS);
-    let email_key = format!("core-api:{token}/forgot_password_email");
-    let stored: String = admin.get(&email_key).unwrap();
-    assert_eq!(stored, email);
-    assert_ttl(&mut admin, &email_key, FORGOT_PASSWORD_TTL_SECONDS);
-    let unprefixed: bool = admin
-        .exists(format!("{email}/forgot_password_token"))
-        .unwrap();
-    assert!(!unprefixed);
-
-    let (status, body) = call!(
-        app,
-        test::TestRequest::post()
-            .uri("/api/v1/auth/reset_password")
-            .set_json(json!({
-                "token": token,
-                "new_password": "a-brand-new-password",
-                "device_info": "test"
-            }))
-            .to_request()
-    );
-    assert!(status.is_success(), "{status}: {body}");
-    let left: bool = admin.exists(&token_key).unwrap();
-    assert!(!left, "the reset consumes the token");
-    let left: bool = admin.exists(&email_key).unwrap();
-    assert!(!left, "the reset consumes the token");
-}
-
-#[tokio::test]
-#[serial(process_env, fake_resend)]
-async fn first_connection_flow_works_under_the_acl() {
-    std::sync::LazyLock::force(&INIT);
-    let host = crate::common::own_db_url().await;
-    let redis = AclRedis::start().await;
-    let _env = RedisUrlGuard::set(&redis.url_as("core-api"));
-
-    let state = web::Data::new(AppState::new(redis.url_as("core-api"), core_db_url().await).await);
-    let app = init_app!(state);
-    let pool = get_pool().await;
-    let user = create_user(&pool, "FirstLogin", &unique_marker("acl")).await;
-    let email = email_of(&host, user).await;
-
-    let (status, body) = call!(
-        app,
-        test::TestRequest::post()
-            .uri("/api/v1/auth/login")
-            // The first-connection token is only issued for the right password (MAIR-390).
-            .set_json(json!({ "email": email, "password": SEED_PASSWORD, "device_info": "test" }))
-            .to_request()
-    );
-    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{body}");
-    let token = serde_json::from_str::<Value>(&body).unwrap()["token"]
-        .as_str()
-        .unwrap()
-        .to_string();
-
-    let mut admin = redis.admin();
-    let token_key = format!("core-api:{user}/first_connection_token");
-    let id_key = format!("core-api:{token}/first_connection_id");
-    let stored: String = admin.get(&token_key).expect("prefixed token key");
-    assert_eq!(stored, token);
-    assert_ttl(&mut admin, &token_key, FIRST_CONNECTION_TTL_SECONDS);
-    let stored: String = admin.get(&id_key).unwrap();
-    assert_eq!(stored, user.to_string());
-    assert_ttl(&mut admin, &id_key, FIRST_CONNECTION_TTL_SECONDS);
-
-    let (status, body) = call!(
-        app,
-        test::TestRequest::post()
-            .uri("/api/v1/auth/force_change_password")
-            .set_json(json!({ "token": token, "new_password": "a-brand-new-password" }))
-            .to_request()
-    );
-    assert!(status.is_success(), "{status}: {body}");
-    let left: bool = admin.exists(&token_key).unwrap();
-    assert!(!left, "the change consumes the token");
-    let left: bool = admin.exists(&id_key).unwrap();
-    assert!(!left, "the change consumes the token");
-
-    // The new password now logs in.
-    let (status, body) = call!(
-        app,
-        test::TestRequest::post()
-            .uri("/api/v1/auth/login")
-            .set_json(json!({
-                "email": email,
-                "password": "a-brand-new-password",
-                "device_info": "test"
-            }))
-            .to_request()
-    );
-    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]
