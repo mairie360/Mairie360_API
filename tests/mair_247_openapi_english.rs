@@ -10,6 +10,16 @@ const ALLOWED: &[&str] = &[
     // Texts mairie360_api_lib returns today (401 / 404 examples).
     "Jeton expiré",
     "Utilisateur inconnu",
+    // Status and template names seeded by the database, quoted by the Project module.
+    "Les tâches terminées attendent une validation.",
+    "Status changed: À faire → En cours",
+    "À faire, en cours, terminé.",
+    "Avec validation",
+    "À faire",
+    "À valider",
+    "Terminé",
+    // Person name of an example.
+    "Bensaïd",
 ];
 
 const FRENCH_WORDS: &[&str] = &[
