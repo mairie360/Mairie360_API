@@ -34,13 +34,13 @@ impl ApiRequestDto for CurrentRole {
     }
 }
 
-/// A table outside the role's grants: `core_api` never reads the project domain.
+/// A table outside the role's grants: the audit log of the accounts is written by a trigger alone.
 #[derive(Deserialize)]
 struct ReadUngrantedTable;
 
 impl ApiRequestDto for ReadUngrantedTable {
     fn query_sql(&self) -> &'static str {
-        "SELECT count(*) FROM projects"
+        "SELECT count(*) FROM users_audit_log"
     }
 
     fn query_params(&self) -> &[QueryParam] {

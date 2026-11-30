@@ -29,7 +29,7 @@ pub async fn own_db() -> Rc<IsolatedDb> {
 
 /// Postgres role Project_API connects with in every deployment (Database `api_roles.sql`,
 /// MAIR-114).
-pub const PROJECT_DB_ROLE: &str = "project_api";
+pub const PROJECT_DB_ROLE: &str = "mairie360_api";
 
 /// Redis the test `SmartDatabase`s point at. It is not running: no query view declares a
 /// `cache_key`, and without Redis the read caches (MAIR-524) are bypassed (failures are only

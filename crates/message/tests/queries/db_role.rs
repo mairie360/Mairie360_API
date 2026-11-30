@@ -1,5 +1,5 @@
-//! The code under test connects as `message_api`, never as the superuser (MAIR-556): a superuser
-//! ignores the grants of Database's `api_grants.sql`, so a query Message may not run in staging
+//! The code under test connects as `mairie360_api`, never as the superuser (MAIR-556): a superuser
+//! ignores the grants of Database's `api_grants.sql`, so a query the API may not run in staging
 //! would pass here.
 
 use crate::common::{get_smart_db, RawQuery};
@@ -11,7 +11,7 @@ struct CurrentRole {
 }
 
 #[tokio::test]
-async fn test_mair_556_the_code_under_test_runs_as_message_api() {
+async fn test_mair_556_the_code_under_test_runs_as_mairie360_api() {
     let db = get_smart_db().await;
 
     let role: CurrentRole = db
@@ -23,19 +23,19 @@ async fn test_mair_556_the_code_under_test_runs_as_message_api() {
         .await
         .unwrap();
 
-    assert_eq!(role.name, "message_api");
+    assert_eq!(role.name, "mairie360_api");
     assert!(!role.is_superuser);
 }
 
 #[tokio::test]
-async fn test_mair_556_message_api_is_held_to_its_grants() {
-    // Message never reads the sessions of Core: the grants refuse it, as in staging.
+async fn test_mair_556_mairie360_api_is_held_to_its_grants() {
+    // The access log is written by `check_access()` alone: the grants refuse it, as in staging.
     let db = get_smart_db().await;
 
     let error = db
-        .fetch_scalar::<i64, _>(&RawQuery::new("SELECT count(*) FROM sessions", vec![]))
+        .fetch_scalar::<i64, _>(&RawQuery::new("SELECT count(*) FROM access_logs", vec![]))
         .await
-        .expect_err("message_api must not read sessions");
+        .expect_err("mairie360_api must not read the access log");
 
     assert!(
         error.to_string().contains("SQLSTATE 42501"),

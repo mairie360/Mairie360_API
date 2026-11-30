@@ -100,7 +100,7 @@ async fn fixture() -> Fixture {
         .connect(&db.url())
         .await
         .unwrap();
-    let state = web::Data::new(AppState::new(String::new(), db.url_as("core_api")).await);
+    let state = web::Data::new(AppState::new(String::new(), db.url_as("mairie360_api")).await);
     let admin_role = role_id(&raw, "Admin").await;
     let user_role = role_id(&raw, "User").await;
     sqlx::query("UPDATE user_roles SET role_id = $1 WHERE role_id = $2 AND user_id <> $3")

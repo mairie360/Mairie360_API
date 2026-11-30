@@ -1,4 +1,4 @@
-//! The code under test connects as `calendar_api`, never as the superuser (MAIR-556): a
+//! The code under test connects as `mairie360_api`, never as the superuser (MAIR-556): a
 //! superuser ignores the grants of Database's `api_grants.sql`, so a query Calendar may not run
 //! in staging would pass here.
 
@@ -31,7 +31,7 @@ fn sql(sql: &'static str) -> RawSql {
 }
 
 #[tokio::test]
-async fn mair_556_the_code_under_test_runs_as_calendar_api() {
+async fn mair_556_the_code_under_test_runs_as_mairie360_api() {
     let db = api_db().await;
 
     let user: String = db
@@ -50,14 +50,14 @@ async fn mair_556_the_code_under_test_runs_as_calendar_api() {
 }
 
 #[tokio::test]
-async fn mair_556_calendar_api_is_held_to_its_grants() {
-    // Calendar never reads the project domain: the grants refuse it, as in staging.
+async fn mair_556_mairie360_api_is_held_to_its_grants() {
+    // The audit log of the accounts is out of reach of the API: the grants refuse it, as in staging.
     let db = api_db().await;
 
     let error = db
-        .fetch_scalar::<String, _>(&sql("SELECT title FROM projects LIMIT 1"))
+        .fetch_scalar::<i64, _>(&sql("SELECT count(*) FROM users_audit_log"))
         .await
-        .expect_err("calendar_api must not read projects");
+        .expect_err("mairie360_api must not read the audit log");
 
     assert!(
         error.to_string().contains("SQLSTATE 42501"),

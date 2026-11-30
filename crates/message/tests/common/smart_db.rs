@@ -5,7 +5,7 @@ use mairie360_api_lib::test_setup::isolated::IsolatedDb;
 use mairie360_api_lib::test_setup::queries_setup::{get_shared_db, get_shared_db_as};
 
 /// Postgres role Message connects with in every deployment (Database `api_roles.sql`, MAIR-114).
-const MESSAGE_DB_ROLE: &str = "message_api";
+const MESSAGE_DB_ROLE: &str = "mairie360_api";
 
 /// URL of the shared test database as [`MESSAGE_DB_ROLE`] (MAIR-556): the application code under
 /// test (`AppState`, query views, SSE listener) goes through it, so a query the role is not

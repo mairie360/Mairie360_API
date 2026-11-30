@@ -19,9 +19,9 @@ x-common-env: &common-env
   # The server and each module connect with a role of their own, like in staging/prod: a query
   # outside the grants of a module fails here. The superuser stays for postgres, liquibase and the
   # seeder.
-  DB_USER: core_api
+  DB_USER: mairie360_api
   DB_HOST: postgres
-  DB_PASSWORD: core-api-password
+  DB_PASSWORD: mairie360-api-password
   # Core module: it signs the session tokens (the key pair of the run, see test_secrets.sh), seals
   # the second-factor secrets, and sends its e-mails through a fake Resend (WireMock).
   JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?JWT_PRIVATE_KEY must be set, run the matching *_test.sh script}
@@ -32,10 +32,6 @@ x-common-env: &common-env
   RESEND_BASE_URL: "http://fake-resend:8080"
   EMAIL_DOMAIN: "mairie360.local"
   EMAIL_SENDER_NAME: "Mairie 360 (test)"
-  CALENDAR_DB_USER: calendar_api
-  CALENDAR_DB_PASSWORD: calendar-api-password
-  ELEARNING_DB_USER: elearning_api
-  ELEARNING_DB_PASSWORD: elearning-api-password
   # Attachments of the ELearning module: the API only signs URLs with these, it never calls S3, so
   # throwaway credentials are enough in this stack.
   S3_BUCKET: mairie360-elearning
@@ -44,10 +40,6 @@ x-common-env: &common-env
   S3_ACCESS_KEY: stack-access-key
   S3_SECRET_KEY: stack-secret-key
   S3_PRESIGN_TTL_SECS: 900
-  MESSAGE_DB_USER: message_api
-  MESSAGE_DB_PASSWORD: message-api-password
-  PROJECT_DB_USER: project_api
-  PROJECT_DB_PASSWORD: project-api-password
   DB_PORT: 5432
 
 x-depends-on: &depends-on
@@ -97,11 +89,7 @@ services:
       --changelog-file=changelog.xml
       update
       -Dallow_template_admin=true
-      -Dcore_api_password=core-api-password
-      -Dcalendar_api_password=calendar-api-password
-      -Delearning_api_password=elearning-api-password
-      -Dmessage_api_password=message-api-password
-      -Dproject_api_password=project-api-password
+      -Dmairie360_api_password=mairie360-api-password
     networks:
       - backend
 

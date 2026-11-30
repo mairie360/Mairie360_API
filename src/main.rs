@@ -14,7 +14,7 @@ use mairie360_api::database::pg_url::build_pg_url;
 use mairie360_api::endpoints::health::wait_for_postgres;
 use mairie360_api::endpoints::swagger::{api_docs_enabled, ApiDoc, API_DOCS_ENABLED};
 use mairie360_api::endpoints::{config_with, health};
-use mairie360_api::modules::{Connection, ModuleStates};
+use mairie360_api::modules::ModuleStates;
 use mairie360_api::request_log::request_logger;
 
 use mairie360_api::rate_limit::module_rate_limit;
@@ -53,23 +53,11 @@ async fn main() -> std::io::Result<()> {
         tracing::error!("Postgres did not answer at startup, exiting");
         return Err(std::io::Error::other("Postgres unreachable at startup"));
     }
-    // One state per module, each connected as the Postgres role of that module.
-    let modules = ModuleStates::from_env(&Connection {
-        redis_url,
-        db_host,
-        db_port,
-        db_name,
-    })
-    .await;
-    for (name, module_state) in modules.named() {
-        if !wait_for_postgres(module_state, STARTUP_DB_ATTEMPTS, STARTUP_DB_RETRY_DELAY).await {
-            tracing::error!(module = name, "Postgres did not answer at startup, exiting");
-            return Err(std::io::Error::other("Postgres unreachable at startup"));
-        }
-    }
-    let modules_data = web::Data::new(modules.clone());
     let data = web::Data::new(state);
-    // The Core module runs on the state of the server (same Postgres role): it only adds its own
+    // Every module runs on the state of the server: one Postgres role, one pool.
+    let modules = ModuleStates::from_state(&data, &redis_url);
+    let modules_data = web::Data::new(modules.clone());
+    // The Core module only adds its own
     // configuration to the application, and starts its background sweep.
     let core = core_api::CoreModule::start(&data).map_err(|error| {
         tracing::error!("Core module: {error}");

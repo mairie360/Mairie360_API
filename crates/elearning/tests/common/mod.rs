@@ -4,7 +4,7 @@ use mairie360_api_lib::smart_db::SmartDatabase;
 use mairie360_api_lib::test_setup::queries_setup::{get_shared_db, get_shared_db_as};
 
 /// Postgres role the API connects with in every deployment (Database `api_roles.sql`, MAIR-114).
-pub const ELEARNING_DB_ROLE: &str = "elearning_api";
+pub const ELEARNING_DB_ROLE: &str = "mairie360_api";
 
 /// The Redis cache is not needed by the tests: none of the query views declares a `cache_key`,
 /// so `SmartDatabase` never reaches Redis. It still gets an instance (lazy pool, failures ignored).
