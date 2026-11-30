@@ -17,15 +17,18 @@ WORKDIR /usr/src/app
 # Build the dependencies alone first: this layer stays cached as long as Cargo.toml and Cargo.lock
 # do not change, so a code change only recompiles the API itself.
 # `--locked`: build exactly the reviewed `Cargo.lock`, fail instead of resolving new versions.
+# The workspace needs the manifest of every module crate: one line per `crates/<module>`.
 COPY Cargo.toml Cargo.lock ./
+COPY crates/project/Cargo.toml crates/project/Cargo.toml
 RUN mkdir src && echo "fn main() {}" > src/main.rs && touch src/lib.rs \
+    && for crate in crates/*; do mkdir "$crate/src" && touch "$crate/src/lib.rs"; done \
     && cargo build --release --locked \
-    && rm -rf src
+    && rm -rf src crates/*/src
 # -----------------------------
 
 COPY . .
 # Make sure cargo rebuilds the crate instead of keeping the placeholder built above.
-RUN touch src/main.rs src/lib.rs && cargo build --release --locked
+RUN touch src/main.rs src/lib.rs crates/*/src/lib.rs && cargo build --release --locked
 
 # --- Stage 2: runtime (distroless, non-root) ---
 # The `nonroot` variant runs as uid/gid 65532. `USER` is repeated numerically so

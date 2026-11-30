@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-# Même dossier que le WORKDIR de development.Dockerfile
+# Same directory as the WORKDIR of development.Dockerfile
 cd /usr/src/mairie360
 
-exec cargo watch --poll -w src -i target -x run
+exec cargo watch --poll -w src -w crates -i target -x run

@@ -25,8 +25,29 @@ global search and each module's search sits under its domain, `/api/v1/admin/use
 the chat routes Message mounted on the bare `/api/v1/` get their own segment. `/health`, `/ready`,
 Swagger UI and `/api-docs/openapi.json` exist once, for the whole API.
 
-The server connects to Postgres as `core_api` for now (`tests/common/mod.rs::API_DB_ROLE`,
-`DB_USER` in the compose files): the role of the merged API is not decided yet.
+Each module keeps the Postgres role of its former API (Database's `api_roles.sql`) and gets an
+`AppState` of its own, i.e. its own connection pool: `src/modules.rs::ModuleStates` builds them at
+startup from `<MODULE>_DB_USER` / `<MODULE>_DB_PASSWORD` (`PROJECT_DB_USER`, ...; host, port and
+database name are the shared `DB_*`), and the module's `endpoints::mount(cfg, Some(&state))` binds
+every scope of the module to it. The server's own state (`DB_USER` / `DB_PASSWORD`, `core_api`)
+serves what sits in front of the modules: the JWT gate, the rate limiter and the probes. A query
+outside the grants of a module fails with `permission denied` whatever the other modules may do
+(`tests/mair_1233_modules_test.rs`); the compose stacks pass one `-D<role>_password` per role to
+Liquibase. `/ready` checks the pool of every module and names the one that does not answer
+(`not ready: postgres (project)`).
+
+Taking over a module: copy the API's `src/` (without `main.rs`) and `tests/` (without the
+repo-level guards and `postman/`) into `crates/<module>`, keep its crate name (`project_api`), turn
+its top-level `config()` functions into `scope()` functions mounted by `endpoints::mount`, move
+the routes that collide, then add the crate to `[workspace] members`, the server's dependencies,
+`ModuleStates`, `endpoints/v1/mod.rs`, the module list of `swagger.rs::ApiDoc`, both `Dockerfile`s
+(one `COPY crates/<module>/Cargo.toml` line each) and every compose file. Its newman folders go
+under one folder of `tests/postman/collection.json`, its k6 handlers into `load-test.js` and its
+seeds into `init-test.sql` / `init-perf.sql`. `swagger.rs::merge_module` panics when two modules
+document the same path or two different schemas under one name: rename, never ignore.
+
+Modules taken over so far: **Project** (`crates/project`, role `project_api`; its search moved from
+`/api/v1/search` to `/api/v1/projects/search`).
 
 ## Commands
 

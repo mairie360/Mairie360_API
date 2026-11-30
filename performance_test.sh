@@ -22,6 +22,14 @@ echo "==> API image under test: $IMAGE_REF"
 # it like Core signs them (MAIR-680, test_secrets.sh).
 # shellcheck source=test_secrets.sh
 source "$(dirname "$0")/test_secrets.sh" || exit 1
+# Tokens of the seeded callers of load-test.js (k6 cannot sign Ed25519): the plain users 2 and 3
+# (init-test.sql) and the agents and Responsables of init-perf.sql. Keep the ranges in step with the
+# top of load-test.js.
+JWT_TOKENS_FILE="$(mktemp --suffix=.json)"
+chmod 644 "$JWT_TOKENS_FILE"  # read by the k6 container user
+export JWT_TOKENS_FILE
+echo "==> Signing the k6 callers' tokens..."
+sign_jwt_file "$JWT_TOKENS_FILE" user 7200 2 3 $(seq 100001 102000) $(seq 103001 103100) || exit 1
 
 # Shared CI test files (OpenAPI coverage gate, MAIR-194: ZAP hook and k6 coverage module). CI
 # checks mairie360/CICD out as cicd-repo/; locally it is cloned once at the cicd_version pinned in
@@ -34,18 +42,37 @@ if [ ! -f "$CICD_DIR/tests/k6/coverage.js" ]; then
     git clone --quiet --depth 1 --branch "$CICD_VERSION" https://github.com/mairie360/CICD "$CICD_DIR" || exit 1
 fi
 
+# Same CPUs as the CI runner (MAIR-474): ubuntu-latest gives 4 vCPU to the API, Postgres, Redis
+# and k6 together. Every service of the stack is pinned to the first min(PERF_CPUS, nproc) CPUs
+# (PERF_CPUS defaults to 4), so a local run measures what CI will; on the runner it changes nothing.
+PERF_CPUS="${PERF_CPUS:-4}"
+CPUS=$(nproc)
+[ "$CPUS" -gt "$PERF_CPUS" ] && CPUS="$PERF_CPUS"
+CPUSET_FILE="$(mktemp --suffix=.yml)"
+trap 'rm -f "$CPUSET_FILE" "$JWT_TOKENS_FILE"' EXIT
+{
+    echo "services:"
+    for service in $(docker compose -f "$COMPOSE_FILE" config --services); do
+        printf '  %s:\n    cpuset: "0-%d"\n' "$service" "$((CPUS - 1))"
+    done
+} > "$CPUSET_FILE"
+echo "==> Stack pinned to $CPUS CPUs (PERF_CPUS=$PERF_CPUS)"
+
 echo "==> [1/4] Starting the stack and the k6 load test..."
-docker compose -f "$COMPOSE_FILE" up -d
+# Fresh database on every run (MAIR-474): a volume left by a previous run would hand the
+# stack its rows (rows the scan deleted, the previous volume seed) instead of the seed under test.
+docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" down -v --remove-orphans > /dev/null 2>&1
+docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" up -d
 
 echo "==> [2/4] Waiting for the k6 load test to finish..."
-docker compose -f "$COMPOSE_FILE" wait "$SERVICE_NAME"
+docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" wait "$SERVICE_NAME"
 EXIT_CODE=$?
 
 echo "==> [3/4] Report (logs)..."
-docker compose -f "$COMPOSE_FILE" logs "$SERVICE_NAME"
+docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" logs "$SERVICE_NAME"
 
 echo "==> [4/4] Cleaning up the containers..."
-docker compose -f "$COMPOSE_FILE" down
+docker compose -f "$COMPOSE_FILE" -f "$CPUSET_FILE" down -v
 
 echo "----------------------------------------"
 echo "Final exit code: $EXIT_CODE"
