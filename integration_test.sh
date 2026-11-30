@@ -25,15 +25,22 @@ echo "==> API image under test: $IMAGE_REF"
 # shellcheck source=test_secrets.sh
 source "$(dirname "$0")/test_secrets.sh" || exit 1
 # The collection's callers (the Postman sandbox cannot sign EdDSA): the seeded Admin (user 1), a
-# plain user (user 2, init-test.sql), a token claiming Core's kid but signed with another key, and
+# plain agent (user 2, init-test.sql), a token claiming Core's kid but signed with another key, and
 # an expired one.
 JWT_ADMIN="$ADMIN_JWT"
 JWT_AGENT="$(sign_jwt 2 user 3600)" || exit 1
+# A Responsable (user 4, init-test.sql): manages the templates it created, not the Admin's.
+JWT_RESPONSABLE="$(sign_jwt 4 user 3600)" || exit 1
 JWT_FORGED="$(sign_jwt 1 admin 3600 "$(openssl genpkey -algorithm ed25519 2>/dev/null)")" || exit 1
 JWT_EXPIRED="$(sign_jwt 1 admin -3600)" || exit 1
-export JWT_ADMIN JWT_AGENT JWT_FORGED JWT_EXPIRED
+# A user that does not exist (the cross-project task list answers 404 to its token, MAIR-262).
+JWT_GHOST="$(sign_jwt 2147483647 user 3600)" || exit 1
+export JWT_ADMIN JWT_AGENT JWT_RESPONSABLE JWT_FORGED JWT_EXPIRED JWT_GHOST
 
 echo "==> [1/4] Starting the stack and the newman collection..."
+# Fresh database on every run (MAIR-474): a volume left by a previous run would hand the
+# stack its rows (rows the scan deleted, the previous volume seed) instead of the seed under test.
+docker compose -f "$COMPOSE_FILE" down -v --remove-orphans > /dev/null 2>&1
 docker compose -f "$COMPOSE_FILE" up -d
 
 echo "==> [2/4] Waiting for the newman collection to finish..."
@@ -44,7 +51,7 @@ echo "==> [3/4] Report (logs)..."
 docker compose -f "$COMPOSE_FILE" logs "$SERVICE_NAME"
 
 echo "==> [4/4] Cleaning up the containers..."
-docker compose -f "$COMPOSE_FILE" down
+docker compose -f "$COMPOSE_FILE" down -v
 
 echo "----------------------------------------"
 echo "Final exit code: $EXIT_CODE"

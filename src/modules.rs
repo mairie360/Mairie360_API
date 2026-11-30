@@ -1,0 +1,58 @@
+//! The business modules of the API and the state each one runs with.
+//!
+//! A module keeps the Postgres role its former API had (Database's `api_roles.sql`), so it gets
+//! an `AppState` of its own: a connection pool opened as that role. A query outside the grants of
+//! the module fails with `permission denied` whatever the other modules are allowed to do.
+
+use actix_web::web;
+use mairie360_api_lib::env_manager::get_critical_env_var;
+use mairie360_api_lib::state::AppState;
+
+use crate::database::pg_url::build_pg_url;
+
+/// Where Postgres and Redis are, shared by every module; only the role differs.
+pub struct Connection {
+    pub redis_url: String,
+    pub db_host: String,
+    pub db_port: String,
+    pub db_name: String,
+}
+
+impl Connection {
+    /// Opens a state as the role named by `<PREFIX>_DB_USER` / `<PREFIX>_DB_PASSWORD`, both
+    /// required: the API refuses to start without the credentials of a module.
+    async fn state_as(&self, prefix: &str) -> web::Data<AppState> {
+        let user = get_critical_env_var(&format!("{prefix}_DB_USER"));
+        let password = get_critical_env_var(&format!("{prefix}_DB_PASSWORD"));
+        let pg_url = build_pg_url(
+            &user,
+            &password,
+            &self.db_host,
+            &self.db_port,
+            &self.db_name,
+        );
+        web::Data::new(AppState::new(self.redis_url.clone(), pg_url).await)
+    }
+}
+
+/// The state of every module, built once at startup and shared by the workers.
+#[derive(Clone)]
+pub struct ModuleStates {
+    /// Projects, tasks, statuses, templates and members, as `project_api`.
+    pub project: web::Data<AppState>,
+}
+
+impl ModuleStates {
+    /// One pool per module, from `PROJECT_DB_USER` / `PROJECT_DB_PASSWORD`.
+    pub async fn from_env(connection: &Connection) -> Self {
+        Self {
+            project: connection.state_as("PROJECT").await,
+        }
+    }
+
+    /// Every module with its name, for the checks that walk them (readiness, startup).
+    #[must_use]
+    pub fn named(&self) -> Vec<(&'static str, &AppState)> {
+        vec![("project", self.project.get_ref())]
+    }
+}

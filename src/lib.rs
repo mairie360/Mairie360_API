@@ -9,4 +9,5 @@
 
 pub mod database;
 pub mod endpoints;
+pub mod modules;
 pub mod request_log;

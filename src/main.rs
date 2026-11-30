@@ -13,7 +13,8 @@ use actix_web::{web, App, HttpServer};
 use mairie360_api::database::pg_url::build_pg_url;
 use mairie360_api::endpoints::health::wait_for_postgres;
 use mairie360_api::endpoints::swagger::{api_docs_enabled, ApiDoc, API_DOCS_ENABLED};
-use mairie360_api::endpoints::{config, health};
+use mairie360_api::endpoints::{config_with, health};
+use mairie360_api::modules::{Connection, ModuleStates};
 use mairie360_api::request_log::request_logger;
 
 use mairie360_api_lib::env_manager::{get_critical_env_var, get_env_var};
@@ -44,13 +45,28 @@ async fn main() -> std::io::Result<()> {
     let db_port = get_critical_env_var("DB_PORT");
     let db_name = get_critical_env_var("DB_NAME");
     let pg_url = build_pg_url(&db_user, &db_password, &db_host, &db_port, &db_name);
-    let state = AppState::new(redis_url, pg_url).await;
+    let state = AppState::new(redis_url.clone(), pg_url).await;
     // The lib keeps going without a pool when Postgres is unreachable: refuse to start instead, so
     // the pod restarts (with backoff) rather than staying up and answering 500 to every request.
     if !wait_for_postgres(&state, STARTUP_DB_ATTEMPTS, STARTUP_DB_RETRY_DELAY).await {
         tracing::error!("Postgres did not answer at startup, exiting");
         return Err(std::io::Error::other("Postgres unreachable at startup"));
     }
+    // One state per module, each connected as the Postgres role of that module.
+    let modules = ModuleStates::from_env(&Connection {
+        redis_url,
+        db_host,
+        db_port,
+        db_name,
+    })
+    .await;
+    for (name, module_state) in modules.named() {
+        if !wait_for_postgres(module_state, STARTUP_DB_ATTEMPTS, STARTUP_DB_RETRY_DELAY).await {
+            tracing::error!(module = name, "Postgres did not answer at startup, exiting");
+            return Err(std::io::Error::other("Postgres unreachable at startup"));
+        }
+    }
+    let modules_data = web::Data::new(modules.clone());
     let data = web::Data::new(state);
     let host = get_critical_env_var("HOST");
     let port = get_critical_env_var("PORT");
@@ -64,6 +80,7 @@ async fn main() -> std::io::Result<()> {
     let server = HttpServer::new(move || {
         App::new()
             .app_data(data.clone())
+            .app_data(modules_data.clone())
             .app_data(rate_limiter.clone())
             // Method and path only, never the query string (MAIR-290, see `request_log`).
             .wrap(request_logger())
@@ -91,7 +108,7 @@ async fn main() -> std::io::Result<()> {
                 web::scope("/api")
                     .wrap(from_fn(rate_limit_middleware))
                     .wrap(JwtMiddleware)
-                    .configure(config),
+                    .configure(config_with(modules.clone())),
             )
     })
     .bind(bind_address)?;

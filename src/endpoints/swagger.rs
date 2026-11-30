@@ -1,5 +1,4 @@
 use crate::endpoints::health::HealthDoc;
-use crate::endpoints::v1::doc::V1Doc;
 use utoipa::openapi::schema::{ObjectBuilder, Type};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme};
 use utoipa::openapi::{ContentBuilder, ResponseBuilder};
@@ -24,15 +23,76 @@ pub fn api_docs_enabled(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
 }
 
+/// What the server documents itself: the probes. The modules bring the rest.
 #[derive(OpenApi)]
 #[openapi(
-    nest(
-        (path = "/api/v1", api = V1Doc),
-        (path = "/", api = HealthDoc),
+    info(
+        title = "Mairie 360 API",
+        description = "The single business API of the **Mairie 360** platform. Every route under \
+            `/api` requires the session JWT (`Authorization: Bearer <jwt>`); error responses \
+            (`4xx`, `5xx`) carry a `text/plain` body holding the message."
     ),
-    modifiers(&SecurityAddon, &RateLimitAddon)
+    nest((path = "/", api = HealthDoc))
 )]
+struct ServerDoc;
+
+/// Tags a module documents for its own standalone document, which the server already has.
+const SERVER_TAGS: [&str; 1] = ["probes"];
+
+/// The OpenAPI document of the whole API: the server's probes plus the `/api/**` operations,
+/// schemas and tags of every module. This is what `/api-docs/openapi.json` serves and what
+/// `cargo open_api` prints for the contract package.
 pub struct ApiDoc;
+
+impl OpenApi for ApiDoc {
+    fn openapi() -> utoipa::openapi::OpenApi {
+        let mut document = ServerDoc::openapi();
+        // One call per module, in the order the modules are mounted.
+        merge_module(
+            &mut document,
+            project_api::endpoints::swagger::ApiDoc::openapi(),
+        );
+        SecurityAddon.modify(&mut document);
+        RateLimitAddon.modify(&mut document);
+        document
+    }
+}
+
+/// Adds what a module documents under `/api/` to `document`. Its probes, servers and title
+/// belong to the API it used to be: the server has one of each.
+///
+/// # Panics
+///
+/// When the module documents an operation or a schema name `document` already has: utoipa would
+/// keep the first one silently and the contract would describe the wrong route or body.
+fn merge_module(document: &mut utoipa::openapi::OpenApi, mut module: utoipa::openapi::OpenApi) {
+    module
+        .paths
+        .paths
+        .retain(|path, _| path.starts_with(PROTECTED_PREFIX));
+    module.servers = None;
+    if let Some(tags) = module.tags.as_mut() {
+        tags.retain(|tag| !SERVER_TAGS.contains(&tag.name.as_str()));
+    }
+
+    for path in module.paths.paths.keys() {
+        assert!(
+            !document.paths.paths.contains_key(path),
+            "two modules document `{path}`"
+        );
+    }
+    if let (Some(known), Some(added)) = (document.components.as_ref(), module.components.as_ref()) {
+        for (name, schema) in &added.schemas {
+            if let Some(existing) = known.schemas.get(name) {
+                assert!(
+                    existing == schema,
+                    "two modules define a different schema named `{name}`"
+                );
+            }
+        }
+    }
+    document.merge(module);
+}
 
 /// Declares the authentication of every operation, mirroring the `main.rs` wiring: the
 /// `jwt` bearer scheme is required at the top level (every `/api/**` route sits behind
@@ -150,6 +210,38 @@ mod tests {
         assert!(!api_docs_enabled(Some("")));
         assert!(!api_docs_enabled(Some("1")));
         assert!(!api_docs_enabled(Some("false")));
+    }
+
+    /// Two modules documenting the same path would silently lose one of the two operations.
+    #[test]
+    #[should_panic(expected = "two modules document `/api/v1/projects/`")]
+    fn merging_a_module_twice_is_refused() {
+        let mut document = ServerDoc::openapi();
+        merge_module(
+            &mut document,
+            project_api::endpoints::swagger::ApiDoc::openapi(),
+        );
+        merge_module(
+            &mut document,
+            project_api::endpoints::swagger::ApiDoc::openapi(),
+        );
+    }
+
+    /// The probes of a module are the ones of the API it used to be: the server keeps its own.
+    #[test]
+    fn a_module_brings_only_its_api_operations() {
+        let mut document = utoipa::openapi::OpenApi::default();
+        merge_module(
+            &mut document,
+            project_api::endpoints::swagger::ApiDoc::openapi(),
+        );
+        assert!(!document.paths.paths.is_empty());
+        assert!(document
+            .paths
+            .paths
+            .keys()
+            .all(|path| path.starts_with(PROTECTED_PREFIX)));
+        assert!(document.servers.is_none());
     }
 
     #[test]

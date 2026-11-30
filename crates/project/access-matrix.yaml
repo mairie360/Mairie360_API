@@ -1,0 +1,163 @@
+# Access matrix of Project_API (MAIR-288, epic MAIR-284).
+#
+# A decision of the mairie, proposed by Mairie 360: for every operation of the OpenAPI, who may
+# call it. tests/endpoints/access_matrix.rs reads the spec the API serves and fails when an
+# operation is missing here or listed here without existing, then calls every operation as each
+# role and as each relation to the project, and checks the answer: an allowed caller never gets
+# 401 / 403 / 404 nor a 5xx, any other caller gets 403, or 404 when the project is not visible to them
+# (401 without a session). Change this file and the code together.
+#
+# Keys of an operation ("METHOD /path" of the OpenAPI):
+#   access     public          no session needed
+#              authenticated   any session (every role, Guest included)
+#   roles      roles that pass whatever the project (Admin and Maire see every project)
+#   ownership  relations to the project that also pass:
+#              owner           the project's owner (a Responsable: creating a project needs a
+#                              manager role)
+#              member          a member of the project
+#              assignee        the agent the task is assigned to (status changes only on PATCH)
+#              responsable     a Responsable who sees the project without owning it: a member of
+#                              it, or sharing a group with its owner or one of its members; with
+#                              the manager role, seeing the project is enough to manage it
+#              member_manager  a member whose role in the project is `manager` (MAIR-1088): it
+#                              manages the project like an Admin, a Maire or a Responsable
+#   personal   personal fields of the answer (gdpr/inventory.yaml of Database), for the review
+#   note       the rule when it is not obvious
+#
+# Rules of the code (endpoints/v1/projects/access.rs): reading a project needs to see it (Admin,
+# Maire, its owner and members, and a Responsable sharing a group with one of them); managing it
+# needs to see it and a manager role (Admin, Maire, Responsable); acting on a task (status,
+# comments, history) is also open to its assignee.
+# Decisions of the mairie (2026-10-08): a Guest only gets the default access of its role.
+
+version: 1
+api: project
+roles: [Admin, Maire, Responsable, User, Guest]
+
+operations:
+  GET /health: {access: public}
+  GET /ready: {access: public}
+
+  GET /api/v1/projects/search:
+    access: authenticated
+    roles: [Admin, Maire, Responsable, User, Guest]
+    note: "global search: only the projects the caller sees and their tasks"
+  GET /api/v1/projects/:
+    access: authenticated
+    roles: [Admin, Maire, Responsable, User, Guest]
+    note: "lists only the projects the caller sees"
+  POST /api/v1/projects/:
+    access: authenticated
+    roles: [Admin, Maire, Responsable]
+
+  POST /api/v1/projects/bulk-delete/:
+    access: authenticated
+    roles: [Admin, Maire, Responsable, User, Guest]
+    note: "always 200: each project is checked like DELETE /projects/{project_id}/ and reported deleted, not_found or forbidden (MAIR-1089)"
+
+  GET /api/v1/projects/{project_id}/:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: [owner, member, responsable]
+    personal: [users.id, users.name, tasks.assigned_to]
+  PATCH /api/v1/projects/{project_id}/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+  DELETE /api/v1/projects/{project_id}/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+  PATCH /api/v1/projects/{project_id}/close: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+
+  GET /api/v1/projects/{project_id}/tasks/:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: [owner, member, responsable]
+    personal: [assigned_to]
+  GET /api/v1/projects/{project_id}/archived-tasks/:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: [owner, member, responsable]
+    personal: [assigned_to]
+  GET /api/v1/projects/{project_id}/tasks/{task_id}/:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: [owner, member, responsable]
+    personal: [assigned_to]
+  POST /api/v1/projects/{project_id}/tasks/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+  PATCH /api/v1/projects/{project_id}/tasks/{task_id}/:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: [owner, member_manager, assignee, responsable]
+    note: "the assignee may only change the status"
+  DELETE /api/v1/projects/{project_id}/tasks/{task_id}/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+  GET /api/v1/projects/{project_id}/tasks/{task_id}/collaboration:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: [owner, member_manager, assignee, responsable]
+    personal: [comments.author, comments.message, history.author, history.changes]
+  POST /api/v1/projects/{project_id}/tasks/{task_id}/comments:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: [owner, member_manager, assignee, responsable]
+    personal: [author, message]
+
+  GET /api/v1/projects/{project_id}/users/:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: [owner, member, responsable]
+    personal: [users.id, users.name, users.role]
+  POST /api/v1/projects/{project_id}/users/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+  DELETE /api/v1/projects/{project_id}/users/{user_id}/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+  PATCH /api/v1/projects/{project_id}/users/{user_id}/:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: [owner, member_manager, responsable]
+    note: "role of a member (MAIR-1088); the owner always reads manager (409)"
+
+  GET /api/v1/projects/{project_id}/statuses/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member, responsable]}
+  POST /api/v1/projects/{project_id}/statuses/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+  PATCH /api/v1/projects/{project_id}/statuses/{status_id}/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+  DELETE /api/v1/projects/{project_id}/statuses/{status_id}/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+
+  GET /api/v1/projects/{project_id}/milestones/:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: [owner, member, responsable]
+    personal: [milestones.created_by, milestones.updated_by]
+  POST /api/v1/projects/{project_id}/milestones/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+  PATCH /api/v1/projects/{project_id}/milestones/{milestone_id}/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+  DELETE /api/v1/projects/{project_id}/milestones/{milestone_id}/: {access: authenticated, roles: [Admin, Maire], ownership: [owner, member_manager, responsable]}
+
+  GET /api/v1/projects/{project_id}/activity/:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: [owner, member, responsable]
+    personal: [items.author_id, items.author_name, items.message, items.changes]
+  POST /api/v1/projects/{project_id}/comments/:
+    access: authenticated
+    roles: [Admin, Maire]
+    ownership: [owner, member, responsable]
+    personal: [author_id, author_name, message]
+    note: "anyone who sees the project may comment it (MAIR-1089)"
+
+  GET /api/v1/tasks/:
+    access: authenticated
+    roles: [Admin, Maire, Responsable, User, Guest]
+    personal: [tasks.assigned_to]
+    note: "lists only the tasks of the projects the caller sees"
+
+  GET /api/v1/project-groups/: {access: authenticated, roles: [Admin, Maire, Responsable, User, Guest]}
+  GET /api/v1/project-groups/projects-without-group/:
+    access: authenticated
+    roles: [Admin, Maire]
+    note: "administration page: the projects left without a group after a group deletion in Core API"
+  GET /api/v1/project-templates/: {access: authenticated, roles: [Admin, Maire, Responsable, User, Guest]}
+  GET /api/v1/project-templates/{template_id}/: {access: authenticated, roles: [Admin, Maire, Responsable, User, Guest]}
+  POST /api/v1/project-templates/:
+    access: authenticated
+    roles: [Admin, Responsable]
+    note: "template management is reserved to Admin and Responsable (MAIR-566): not the Maire"
+  PATCH /api/v1/project-templates/{template_id}/:
+    access: authenticated
+    roles: [Admin]
+    note: "a Responsable only modifies the templates they created, never the default one (403 otherwise, 404 for an unknown template); tests/endpoints/templates.rs covers it, the matrix calls it on a template of the Admin"
+  DELETE /api/v1/project-templates/{template_id}/:
+    access: authenticated
+    roles: [Admin]
+    note: "a Responsable only deletes the templates they created; the default template cannot be deleted by anyone (409 for an Admin)"

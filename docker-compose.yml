@@ -12,11 +12,14 @@ x-common-env: &common-env
   REDIS_URL: redis://redis:6379
   DB_TYPE: postgres
   DB_NAME: mairie_360_database
-  # The API connects with its own role, like in staging/prod (MAIR-556): a query its grants do not
-  # cover fails here. The superuser stays for postgres, liquibase and the seeder.
+  # The server and each module connect with a role of their own, like in staging/prod: a query
+  # outside the grants of a module fails here. The superuser stays for postgres, liquibase and the
+  # seeder.
   DB_USER: core_api
   DB_HOST: postgres
   DB_PASSWORD: core-api-password
+  PROJECT_DB_USER: project_api
+  PROJECT_DB_PASSWORD: project-api-password
   DB_PORT: 5432
   # Logs: coloured text by default, `LOG_FORMAT: json` for one JSON object per line (MAIR-503).
   # LOG_FORMAT: json
@@ -68,6 +71,7 @@ services:
       update
       -Dallow_template_admin=true
       -Dcore_api_password=core-api-password
+      -Dproject_api_password=project-api-password
     networks:
       - backend
 
@@ -112,6 +116,9 @@ services:
         - action: sync
           path: ./src
           target: /usr/src/mairie360/src
+        - action: sync
+          path: ./crates
+          target: /usr/src/mairie360/crates
         - action: sync
           path: ./Cargo.toml
           target: /usr/src/mairie360/Cargo.toml
