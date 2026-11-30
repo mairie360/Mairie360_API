@@ -1,6 +1,6 @@
 // k6 handlers of the Message module, composed by /load-test.js (see its header).
 //
-// Volume seed (init-perf.sql): 2 000 agents (400001-402000), 4 000 group chats of 8 members, 1 000
+// Volume seed (init-perf/message.sql): 2 000 agents (400001-402000), 4 000 group chats of 8 members, 1 000
 // direct chats, a hot chat with 10 000 messages and 100 busy chats.
 // - reads and writes: as random seeded agents on their own chats; each write handler creates what
 //   it needs and deletes it, the message writes share one sandbox chat;
@@ -18,7 +18,7 @@ import { PROFILE } from '/k6/common.js';
 
 const BASE_URL = (__ENV.BASE_URL || 'http://localhost:3000').replace(/\/+$/, '');
 
-// EdDSA tokens of the Admin seeded by liquibase (sub=1) and of the agents of init-perf.sql
+// EdDSA tokens of the Admin seeded by liquibase (sub=1) and of the agents of init-perf/message.sql
 // ({ "<user id>": "<jwt>" }), signed by performance_test.sh with the run's key like Core signs them
 // (test_secrets.sh, MAIR-428, MAIR-680): k6 cannot sign Ed25519 itself, and no token is committed.
 // Administrators bypass the chat membership checks, so every operation answers for any chat.
@@ -33,7 +33,7 @@ function jwt(id) {
 
 const AUTH = { Authorization: `Bearer ${jwt(1)}` };
 
-// Rows of init-perf.sql: agent 400001 + r is a member of chat 100000 + r (and 102000 + r).
+// Rows of init-perf/message.sql: agent 400001 + r is a member of chat 100000 + r (and 102000 + r).
 const AGENTS = { first: 400001, count: 2000 };
 const GROUP_CHATS = { first: 100000, count: 4000 };
 const CHATS_PER_AGENT = 16;
@@ -41,7 +41,7 @@ const HOT_CHAT_ID = 100000;
 const HOT_MEMBERS = 8; // agents 400001 + 250 * k
 const HOT_MESSAGES = 10000;
 const PAGE = 50;
-// Busy chats of init-perf.sql (MAIR-524): 100000 + r for r = 1..100, 100 messages each, agent
+// Busy chats of init-perf/message.sql (MAIR-524): 100000 + r for r = 1..100, 100 messages each, agent
 // 400001 + r is a member.
 const BUSY_CHATS = { firstRank: 1, count: 100, messages: 100 };
 

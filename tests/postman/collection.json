@@ -14996,7 +14996,7 @@
                 },
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"events_start_time\": \"2026-10-12T09:00:00Z\",\n  \"events_end_time\": \"2026-10-12T10:00:00Z\",\n  \"category\": \"meeting\",\n  \"location\": \"Services techniques\",\n  \"name\": \"Réunion de service (newman)\",\n  \"members\": [\n    {{agent_user_id}},\n    3\n  ]\n}"
+                  "raw": "{\n  \"events_start_time\": \"2026-10-12T09:00:00Z\",\n  \"events_end_time\": \"2026-10-12T10:00:00Z\",\n  \"category\": \"meeting\",\n  \"location\": \"Services techniques\",\n  \"name\": \"Réunion de service (newman)\",\n  \"members\": [\n    {{agent_user_id}},\n    4\n  ]\n}"
                 }
               }
             },
@@ -46205,7 +46205,14 @@
                       "});",
                       "pm.test(\"Error envelope: plain-text message the fronts display\", function () {",
                       "    pm.expect(pm.response.headers.get(\"Content-Type\") || \"\").to.include(\"text/plain\");",
-                      "    pm.expect(pm.response.text()).to.eql(\"This user is the last active administrator: give the Admin role to another active user first.\");",
+                      "    // In the single API the seeded Admin also owns the fixtures of the other modules (groups,",
+                      "    // events, projects): that refusal is checked first and answers 409 as well. Either way the",
+                      "    // last administrator is not archived; the message of the last-administrator guard itself is",
+                      "    // asserted on removing the role just above.",
+                      "    pm.expect([",
+                      "        \"This user is the last active administrator: give the Admin role to another active user first.\",",
+                      "        \"The user still owns groups, events or projects: transfer them first\",",
+                      "    ]).to.include(pm.response.text());",
                       "});"
                     ]
                   }

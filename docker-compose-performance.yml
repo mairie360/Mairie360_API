@@ -127,12 +127,12 @@ services:
         condition: service_completed_successfully
     volumes:
       - ./init-test.sql:/init-test.sql:ro
-      # Volume seed of the load test (MAIR-474): thousands of projects, tasks and members.
-      - ./init-perf.sql:/init-perf.sql:ro
+      # Volume seeds of the load test, one per module: only the one of the module k6 runs is loaded.
+      - ./init-perf:/init-perf:ro
     # ON_ERROR_STOP: a failing fixture must fail the stack, not leave k6 running without its users.
     command: >
       psql -h postgres -U postgres -d mairie_360_database -v ON_ERROR_STOP=1
-      -f /init-test.sql -f /init-perf.sql
+      -f /init-test.sql -f /init-perf/${K6_MODULE:?K6_MODULE must be set, run ./performance_test.sh}.sql
     environment:
       PGPASSWORD: ${DB_PASSWORD:-password}
     networks:
@@ -201,6 +201,7 @@ services:
     volumes:
       - ./load-test.js:/load-test.js:ro
       - ./k6:/k6:ro
+      - ./tests/modules.json:/modules.json:ro
       - ./cicd-repo/tests/k6/coverage.js:/coverage.js:ro
       - openapi-spec:/spec:ro
       - ${JWT_TOKENS_FILE:?JWT_TOKENS_FILE must be set, run ./performance_test.sh}:/tokens.json:ro
@@ -208,6 +209,8 @@ services:
     environment:
       - BASE_URL=http://mairie360:3000
       - OPENAPI_SPEC=/spec/openapi.json
+      # Which module owns which paths: narrows the contract to the module that runs.
+      - MODULES_FILE=/modules.json
       # Where the Core handlers read the links the API e-mails.
       - FAKE_RESEND_URL=http://fake-resend:8080
       # Load profile of load-test.js: `ci` (default, sized for the CI runner) or `stress` (MAIR-474).
@@ -216,10 +219,12 @@ services:
       # run's key (test_secrets.sh, MAIR-680): k6 cannot sign Ed25519 itself.
       - JWT=${ADMIN_JWT:?ADMIN_JWT must be set, run ./performance_test.sh}
       - JWT_TOKENS_FILE=/tokens.json
+      # The module whose handlers and scenarios run (load-test.js); performance_test.sh loops over them.
+      - K6_MODULE=${K6_MODULE:?K6_MODULE must be set, run ./performance_test.sh}
     depends_on:
       mairie360-ready:
         condition: service_completed_successfully
-      # The fixtures load-test.js relies on (init-test.sql, init-perf.sql).
+      # The fixtures load-test.js relies on (init-test.sql and the volume seed of the module).
       seeder:
         condition: service_completed_successfully
 

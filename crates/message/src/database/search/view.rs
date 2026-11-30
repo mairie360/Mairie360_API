@@ -40,8 +40,13 @@ pub struct GlobalSearchItem {
 
 /// Chats and messages matching a global search (`GET /api/v1/chats/search`), among the chats the
 /// caller is a non-excluded member of: group chats whose title contains the term, and the live
-/// messages of users (no tombstone, no system note) whose content contains it, through the
-/// trigram indexes. The text starting with the term comes first, then the most recent.
+/// messages of users (no tombstone, no system note) whose content contains it. The text starting
+/// with the term comes first, then the most recent.
+///
+/// The messages are always reached from the caller's chats: `m.content || ''` keeps the trigram
+/// index of `messages` out of this query. With it, the generic plan Postgres switches to after a
+/// few executions of the prepared statement scanned that index over every message of the
+/// instance, once per chat of the caller.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlobalSearchQueryView {
     params: Vec<QueryParam>,
@@ -85,7 +90,7 @@ impl ApiRequestDto for GlobalSearchQueryView {
                     m.conversation_id, m.updated_at, m.content \
              FROM messages m JOIN mine ON mine.id = m.conversation_id \
              WHERE m.deleted_at IS NULL AND m.kind = 'user' \
-               AND m.content ILIKE '%' || $2 || '%' \
+               AND (m.content || '') ILIKE '%' || $2 || '%' \
          ) \
          SELECT jsonb_build_object( \
              'kind', h.kind, 'id', h.id, 'title', h.title, 'excerpt', h.excerpt, \
@@ -106,5 +111,24 @@ impl Display for GlobalSearchQueryView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // The search term is not logged.
         write!(f, "GlobalSearchQueryView: limit={:?}", self.params[2])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GlobalSearchQueryView;
+    use mairie360_api_lib::database::db_interface::ApiRequestDto;
+
+    #[test]
+    fn mair_1233_the_message_search_never_scans_the_trigram_index_of_every_message() {
+        let sql = GlobalSearchQueryView::new(1, "perf", 8).query_sql();
+        assert!(
+            sql.contains("(m.content || '') ILIKE"),
+            "the content filter must not be indexable: {sql}"
+        );
+        assert!(
+            !sql.contains("m.content ILIKE"),
+            "a bare `m.content ILIKE` lets the generic plan scan the whole trigram index: {sql}"
+        );
     }
 }

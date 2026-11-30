@@ -13,7 +13,14 @@
 // thresholds. A module with realtime routes also exports `realtimePaths` and `streamHandlers`: their
 // GET answers without the upgrade, so they get a coverage set and a slow scenario of their own.
 //
-// Scenarios on the volume seed of init-perf.sql:
+// One module at a time: `K6_MODULE` (`server`, `core`, `project`, `calendar`, `message`,
+// `elearning`) keeps the handlers, fixtures and scenarios of that module only, and the coverage is
+// checked against its operations. performance_test.sh runs the modules one after the other, each
+// on a fresh stack seeded with `init-perf/<module>.sql`, so that neither Postgres nor k6 holds
+// the load of every module at once. Without `K6_MODULE` everything runs together (stress runs).
+// `tests/k6_coverage_test.rs` checks in `cargo test` that every operation has one handler.
+//
+// Scenarios on the volume seed of the module:
 // - `reads`: the GET operations of every module, ramping up to the read VUs of the profile;
 // - `writes`: every other operation with the write VUs of the profile;
 // - `stream`: the realtime routes, answered without the WebSocket upgrade;
@@ -41,7 +48,29 @@ const WRITE_BUDGET_MS = 500;
 
 const READ_METHODS = ['get', 'head', 'options'];
 
-const MODULES = { calendar, core, elearning, message, project };
+/** What the server answers itself: the probes and the global search, over every module at once. */
+const server = {
+  readHandlers: {
+    'GET /health': ({ request }) => check(request(), { 'health 200': (r) => r.status === 200 }),
+    'GET /ready': ({ request }) => check(request(), { 'ready 200': (r) => r.status === 200 }),
+    // As the Admin. Run alone, the search finds the fixtures of init-test.sql only.
+    'GET /api/v1/search': ({ request }) =>
+      check(request({ query: { q: 'test', limit: 8 } }), {
+        'global search 200': (r) => r.status === 200,
+        'global search answers a list': (r) => r.status === 200 && Array.isArray(r.json('items')),
+        'global search missed no module': (r) => r.status === 200 && r.json('failed_modules').length === 0,
+      }),
+  },
+};
+
+const ALL_MODULES = { calendar, core, elearning, message, project, server };
+
+/** The module to run alone, or every module without `K6_MODULE`. */
+const ONLY = __ENV.K6_MODULE || '';
+if (ONLY && !ALL_MODULES[ONLY]) {
+  throw new Error(`Unknown K6_MODULE ${ONLY}: ${Object.keys(ALL_MODULES).join(', ')}`);
+}
+const MODULES = ONLY ? { [ONLY]: ALL_MODULES[ONLY] } : ALL_MODULES;
 
 /** `handlers` of module `name`, each one receiving the `setup()` data of that module. */
 function scoped(handlers, name, into = {}) {
@@ -90,33 +119,67 @@ function specSubset(spec, keep) {
 
 const spec = loadSpec();
 
-const reads = createCoverage(
-  Object.assign(
-    {
-      'GET /health': ({ request }) => check(request(), { 'health 200': (r) => r.status === 200 }),
-      'GET /ready': ({ request }) => check(request(), { 'ready 200': (r) => r.status === 200 }),
-      // The global search, over every module at once, as the Admin.
-      'GET /api/v1/search': ({ request }) =>
-        check(request({ query: { q: 'perf', limit: 8 } }), {
-          'global search 200': (r) => r.status === 200,
-          'global search answers a list': (r) => r.status === 200 && Array.isArray(r.json('items')),
-          'global search missed no module': (r) => r.status === 200 && r.json('failed_modules').length === 0,
-        }),
-    },
-    moduleHandlers('readHandlers'),
-  ),
-  { spec: specSubset(spec, (method, path) => READ_METHODS.includes(method) && !REALTIME_PATHS.includes(path) && !inOwnSet(method, path)) },
+/** Module name to path prefixes: the same map the ZAP scan narrows the contract with. */
+const OWNERSHIP = JSON.parse(open(__ENV.MODULES_FILE || './tests/modules.json'));
+
+/** The module whose longest prefix matches `path` on a segment boundary, or `null`. */
+function ownerOf(path) {
+  let best = null;
+  let bestLength = -1;
+  for (const name of Object.keys(OWNERSHIP)) {
+    for (const prefix of OWNERSHIP[name]) {
+      const matches = path === prefix || path.startsWith(`${prefix.replace(/\/$/, '')}/`);
+      if (matches && prefix.length > bestLength) {
+        best = name;
+        bestLength = prefix.length;
+      }
+    }
+  }
+  return best;
+}
+
+const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
+
+/**
+ * Operations of the modules that run. With `K6_MODULE` the spec is narrowed to the paths that
+ * module owns (the other modules are covered by their own run), whether or not it handles them:
+ * an operation without a handler still aborts the run.
+ */
+const runs = (method, path) => HTTP_METHODS.includes(method) && (!ONLY || ownerOf(path) === ONLY);
+
+/**
+ * The coverage of `handlers` over the operations `keep` accepts, `null` when the contract has
+ * none. Operations without a handler make `createCoverage` abort, an empty handler map included.
+ */
+function coverageOf(handlers, keep) {
+  const subset = specSubset(spec, (method, path) => runs(method, path) && keep(method, path));
+  if (Object.keys(subset.paths).length === 0) {
+    const unused = Object.keys(handlers);
+    if (unused.length > 0) throw new Error(`Handlers of no operation of the contract: ${unused.join(', ')}`);
+    return null;
+  }
+  return createCoverage(handlers, { spec: subset });
+}
+
+const reads = coverageOf(
+  moduleHandlers('readHandlers'),
+  (method, path) => READ_METHODS.includes(method) && !REALTIME_PATHS.includes(path) && !inOwnSet(method, path),
 );
-const stream = createCoverage(moduleHandlers('streamHandlers'), {
-  spec: specSubset(spec, (method, path) => READ_METHODS.includes(method) && REALTIME_PATHS.includes(path)),
-});
-const writes = createCoverage(moduleHandlers('writeHandlers'), {
-  spec: specSubset(spec, (method, path) => !READ_METHODS.includes(method) && !inOwnSet(method, path)),
-});
+const stream = coverageOf(
+  moduleHandlers('streamHandlers'),
+  (method, path) => READ_METHODS.includes(method) && REALTIME_PATHS.includes(path),
+);
+const writes = coverageOf(
+  moduleHandlers('writeHandlers'),
+  (method, path) => !READ_METHODS.includes(method) && !inOwnSet(method, path),
+);
 const ownSets = {};
 for (const set of SETS) {
-  ownSets[set.name] = createCoverage(scoped(set.handlers, set.module), { spec: specSubset(spec, set.matches) });
+  ownSets[set.name] = coverageOf(scoped(set.handlers, set.module), set.matches);
 }
+/** Any of the coverages: they share the counters the coverage thresholds read. */
+const anyCoverage = reads || writes || stream || Object.values(ownSets).find((coverage) => coverage);
+if (!anyCoverage) throw new Error('No operation to run: check K6_MODULE');
 
 /** Operations a module gives a budget of their own (its `readBudgets`), in ms. */
 const OWN_BUDGETS_MS = moduleOptions('readBudgets');
@@ -124,6 +187,7 @@ const OWN_BUDGETS_MS = moduleOptions('readBudgets');
 /** One `p(95)` threshold per operation (`op` tag) of `coverage`. */
 function latencyThresholds(coverage, budgetMs) {
   const thresholds = {};
+  if (!coverage) return thresholds;
   for (const operation of coverage.operations) {
     const budget = OWN_BUDGETS_MS[operation.op] ?? budgetMs;
     thresholds[`http_req_duration{op:${operation.op}}`] = [`p(95)<${budget}`];
@@ -135,32 +199,39 @@ export const options = {
   // setup() creates the sign-in accounts of the Core module (four argon2 hashes each).
   setupTimeout: '5m',
   scenarios: {
-    reads: {
-      executor: 'ramping-vus',
-      exec: 'readScenario',
-      stages: [
-        { duration: '30s', target: Math.ceil(PROFILE.readVus / 2) },
-        { duration: '30s', target: PROFILE.readVus },
-        { duration: '2m', target: PROFILE.readVus }, // Hold
-        { duration: '20s', target: 0 },
-      ],
-    },
-    writes: {
-      executor: 'constant-vus',
-      exec: 'writeScenario',
-      vus: PROFILE.writeVus,
-      duration: '3m20s',
-    },
-    stream: {
-      executor: 'constant-vus',
-      exec: 'streamScenario',
-      vus: 1,
-      duration: '3m20s',
-    },
+    // Each of the three only when the modules that run have operations for it.
+    ...(reads && {
+      reads: {
+        executor: 'ramping-vus',
+        exec: 'readScenario',
+        stages: [
+          { duration: '30s', target: Math.ceil(PROFILE.readVus / 2) },
+          { duration: '30s', target: PROFILE.readVus },
+          { duration: '2m', target: PROFILE.readVus }, // Hold
+          { duration: '20s', target: 0 },
+        ],
+      },
+    }),
+    ...(writes && {
+      writes: {
+        executor: 'constant-vus',
+        exec: 'writeScenario',
+        vus: PROFILE.writeVus,
+        duration: '3m20s',
+      },
+    }),
+    ...(stream && {
+      stream: {
+        executor: 'constant-vus',
+        exec: 'streamScenario',
+        vus: 1,
+        duration: '3m20s',
+      },
+    }),
     ...moduleOptions('scenarios'),
   },
   thresholds: {
-    ...reads.thresholds, // every operation exercised, no handler error (shared counters)
+    ...anyCoverage.thresholds, // every operation exercised, no handler error (shared counters)
     ...latencyThresholds(reads, READ_BUDGET_MS),
     ...latencyThresholds(stream, READ_BUDGET_MS),
     ...latencyThresholds(writes, WRITE_BUDGET_MS),

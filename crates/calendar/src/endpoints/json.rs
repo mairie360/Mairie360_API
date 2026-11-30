@@ -32,7 +32,11 @@ impl<T> std::ops::Deref for JsonBody<T> {
 pub fn body_error(error: serde_path_to_error::Error<serde_json::Error>) -> ApiError {
     let path = error.path().to_string();
     let field = if path == "." { "body" } else { path.as_str() };
-    ApiError::invalid_field(field, &error.into_inner().to_string())
+    // Without the value received: serde quotes it, and the answer ends up in logs and spans.
+    ApiError::invalid_field(
+        field,
+        &mairie360_api_lib::error::describe_json_error(error.inner()),
+    )
 }
 
 impl<T: DeserializeOwned + 'static> FromRequest for JsonBody<T> {
@@ -70,6 +74,18 @@ mod tests {
 
     fn error_of(json: serde_json::Value) -> String {
         body_error(serde_path_to_error::deserialize::<_, Body>(json).unwrap_err()).to_string()
+    }
+
+    #[test]
+    fn mair_1233_a_refused_body_does_not_quote_the_value_received() {
+        let text = error_of(
+            serde_json::json!({ "name": "a", "nested": { "interval": "gdpr.marker@example.com" } }),
+        );
+        assert!(
+            text.starts_with("Invalid `nested.interval`: invalid type: string, expected"),
+            "{text}"
+        );
+        assert!(!text.contains("gdpr.marker"), "{text}");
     }
 
     #[test]
