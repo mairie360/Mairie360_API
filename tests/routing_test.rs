@@ -53,9 +53,13 @@ async fn every_published_operation_is_routed() {
                 .method(method.clone())
                 .uri(&uri)
                 .to_request();
-            let response = test::call_service(&app, request).await;
+            // A middleware rejection (401/403) comes back as an `Err`: the route exists.
+            let status = match test::try_call_service(&app, request).await {
+                Ok(response) => response.status(),
+                Err(error) => error.as_response_error().status_code(),
+            };
             checked += 1;
-            if response.status().as_u16() == 418 {
+            if status.as_u16() == 418 {
                 unrouted.push(format!("{method} {template}"));
             }
         }
