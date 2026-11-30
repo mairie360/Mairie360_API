@@ -52,7 +52,8 @@ CPUSET_FILE="$(mktemp --suffix=.yml)"
 trap 'rm -f "$CPUSET_FILE" "$JWT_TOKENS_FILE"' EXIT
 {
     echo "services:"
-    for service in $(docker compose -f "$COMPOSE_FILE" config --services); do
+    # The compose file requires K6_MODULE; the list of services is the same for every module.
+    for service in $(K6_MODULE=server docker compose -f "$COMPOSE_FILE" config --services); do
         printf '  %s:\n    cpuset: "0-%d"\n' "$service" "$((CPUS - 1))"
     done
 } > "$CPUSET_FILE"
