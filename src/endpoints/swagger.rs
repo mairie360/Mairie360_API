@@ -482,22 +482,31 @@ mod tests {
     }
 
     /// A module that documents a public route (no `security` and no requirement of its own at the
-    /// top level, like the sign-in of Core) keeps it public in the merged document, where the
-    /// JWT is required by default; a protected route stays protected.
+    /// top level) keeps it public in the merged document, where the JWT is required by default;
+    /// a protected route stays protected. No module serves a public route since the sign-in
+    /// moved to the authentication API, so the public case is a module written for the test.
     #[test]
     fn public_routes_of_a_module_stay_public() {
+        let mut document = serde_json::json!({});
+        merge_module(
+            &mut document,
+            serde_json::json!({
+                "paths": {
+                    "/api/v1/open/": {
+                        "post": {"responses": {}},
+                        "get": {"responses": {}, "security": [{"bearerAuth": []}]}
+                    }
+                }
+            }),
+        );
+        let open = &document["paths"]["/api/v1/open/"];
+        assert_eq!(open["post"]["security"], serde_json::json!([]));
+        assert_eq!(
+            open["get"]["security"],
+            serde_json::json!([{"bearerAuth": []}])
+        );
+
         let spec = spec();
-        for path in [
-            "/api/v1/auth/login",
-            "/api/v1/auth/forgot_password",
-            "/api/v1/sessions/refresh",
-        ] {
-            assert_eq!(
-                spec["paths"][path]["post"]["security"],
-                serde_json::json!([]),
-                "{path}"
-            );
-        }
         for (path, method) in [
             ("/api/v1/projects/", "get"),
             ("/api/v1/user/me/", "get"),
