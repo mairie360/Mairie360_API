@@ -38,7 +38,7 @@ async fn probe() -> HttpResponse {
 fn in_memory_tracing() -> (InMemorySpanExporter, SdkTracerProvider, DefaultGuard) {
     global::set_text_map_propagator(TraceContextPropagator::new());
     let exporter = InMemorySpanExporter::default();
-    let provider = tracer_provider(SimpleSpanProcessor::new(exporter.clone()), "template-api"); // change api name
+    let provider = tracer_provider(SimpleSpanProcessor::new(exporter.clone()), "mairie360-api");
     let guard = tracing::subscriber::set_default(
         tracing_subscriber::registry().with(trace_layer(&provider)),
     );

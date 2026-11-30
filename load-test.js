@@ -17,7 +17,7 @@ import http from 'k6/http';
 import { check, fail, sleep } from 'k6';
 import { createCoverage, loadSpec } from '/coverage.js';
 
-const BASE_URL = (__ENV.BASE_URL || 'http://localhost:3000').replace(/\/+$/, ''); // change port
+const BASE_URL = (__ENV.BASE_URL || 'http://localhost:3000').replace(/\/+$/, '');
 
 // EdDSA JWT of the Admin (sub=1, seeded by liquibase), signed by performance_test.sh with the run's
 // key like Core signs it (test_secrets.sh, MAIR-680), the same one ZAP injects. Sent on every

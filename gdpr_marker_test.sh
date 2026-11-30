@@ -7,14 +7,14 @@
 #
 # The API under test is the image named by IMAGE_REF: in CI the image promoted to staging (by
 # digest); when it is empty (local usage) it is built from development.Dockerfile as
-# template-api:local. The report (values masked) is written to gdpr-report/summary.md.
+# mairie360-api:local. The report (values masked) is written to gdpr-report/summary.md.
 
 COMPOSE_FILE="docker-compose-gdpr-marker.yml"
 REPORT_DIR="gdpr-report"
 
 if [ -z "${IMAGE_REF:-}" ]; then
-    echo "==> [0/4] IMAGE_REF is empty: building template-api:local from development.Dockerfile..."
-    IMAGE_REF="template-api:local" # change api name
+    echo "==> [0/4] IMAGE_REF is empty: building mairie360-api:local from development.Dockerfile..."
+    IMAGE_REF="mairie360-api:local"
     docker build -f development.Dockerfile -t "$IMAGE_REF" . || exit 1
 fi
 export IMAGE_REF

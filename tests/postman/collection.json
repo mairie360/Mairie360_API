@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Template API integration tests",
+    "name": "Mairie 360 API integration tests",
     "description": "Smoke tests replayed by newman in CI (MAIR-117). `baseUrl` is injected by docker-compose-integration.yml; the default in environment.json targets a local stack. The API only holds Core's public key (MAIR-680): integration_test.sh signs EdDSA JWTs with the run's key pair (test_secrets.sh) for the seeded Admin (user 1) and a plain user (user 2, seeded by init-test.sql), plus a forged and an expired one, and passes them with --env-var (the Postman sandbox cannot sign EdDSA); the pre-request script only forges the HS256 token that must be refused. The template has no business endpoint: this collection covers the service probes, the OpenAPI document and the JWT gate. A new API keeps these folders and adds its own scenario (see the sibling APIs for the pattern).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },

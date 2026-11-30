@@ -10,11 +10,11 @@
 use actix_web::middleware::from_fn;
 use actix_web::{web, App, HttpServer};
 
-use api_template::database::pg_url::build_pg_url; // change api name
-use api_template::endpoints::health::wait_for_postgres; // change api name
-use api_template::endpoints::swagger::{api_docs_enabled, ApiDoc, API_DOCS_ENABLED}; // change api name
-use api_template::endpoints::{config, health}; // change api name
-use api_template::request_log::request_logger; // change api name
+use mairie360_api::database::pg_url::build_pg_url;
+use mairie360_api::endpoints::health::wait_for_postgres;
+use mairie360_api::endpoints::swagger::{api_docs_enabled, ApiDoc, API_DOCS_ENABLED};
+use mairie360_api::endpoints::{config, health};
+use mairie360_api::request_log::request_logger;
 
 use mairie360_api_lib::env_manager::{get_critical_env_var, get_env_var};
 use mairie360_api_lib::logging::telemetry::{init_telemetry, TracingLogger};
@@ -36,7 +36,7 @@ async fn main() -> std::io::Result<()> {
     // Logs on stdout in the format shared by every API (`RUST_LOG`, default `info`;
     // `LOG_FORMAT=json` for JSON lines), plus the trace export when `OTEL_EXPORTER_OTLP_ENDPOINT`
     // is set (MAIR-503); flushed on drop. The name is the default `OTEL_SERVICE_NAME`.
-    let _telemetry = init_telemetry("template-api"); // change api name
+    let _telemetry = init_telemetry("mairie360-api");
     let redis_url = get_critical_env_var("REDIS_URL");
     let db_user = get_critical_env_var("DB_USER");
     let db_password = get_critical_env_var("DB_PASSWORD");
@@ -71,7 +71,7 @@ async fn main() -> std::io::Result<()> {
             // continues the `traceparent` of the BFF.
             .wrap(TracingLogger::default())
             // nosniff, and text/plain on the plain-text answers (MAIR-262).
-            .wrap(api_template::endpoints::headers::default_headers())
+            .wrap(mairie360_api::endpoints::headers::default_headers())
             // 1. Swagger UI and the OpenAPI document (public), only where explicitly enabled:
             //    dev and test stacks, never the production deployment.
             .configure(|cfg| {
