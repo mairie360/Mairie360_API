@@ -551,7 +551,7 @@ export const scenarios = {
     startTime: '1m', // once the reads are at full load; the rushes of the modules follow one another
     rate: LIST_RUSH_RATE,
     timeUnit: '1s',
-    duration: '40s',
+    duration: '30s',
     preAllocatedVUs: 50,
     maxVUs: 200,
   },

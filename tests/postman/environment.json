@@ -121,6 +121,36 @@
       "value": "",
       "type": "default",
       "enabled": true
+    },
+    {
+      "key": "course_id",
+      "value": "1000",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "module_1_id",
+      "value": "1001",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "module_2_id",
+      "value": "1002",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "attachment_id",
+      "value": "1003",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "jwt_hs256_agent",
+      "value": "",
+      "type": "default",
+      "enabled": true
     }
   ]
 }

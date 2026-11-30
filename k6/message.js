@@ -364,10 +364,10 @@ export const scenarios = {
   chats_rush: {
     executor: 'constant-arrival-rate',
     exec: 'chatsRushScenario',
-    startTime: '2m20s', // after the rushes of the Project and Calendar modules
+    startTime: '2m', // after the rushes of the Project and Calendar modules
     rate: CHATS_RUSH_RATE,
     timeUnit: '1s',
-    duration: '40s',
+    duration: '30s',
     preAllocatedVUs: 50,
     maxVUs: 200,
   },

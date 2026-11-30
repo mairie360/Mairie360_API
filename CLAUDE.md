@@ -62,6 +62,16 @@ its query string, `main.rs` hides the query string from the request span (`hide_
 the integration stack (`ws-journey`, profile `journey`), and `tests/mair_661_websocket_stacks.rs`
 keeps the stacks covering the socket.
 
+**ELearning** (`crates/elearning`, role `elearning_api`): `/api/v1/formations/**` is unchanged, its
+search is `/api/v1/formations/search`, and its administration routes left `/api/v1/admin/` to Core:
+they are `/api/v1/admin/elearning/{formations,stats,users}/…`, a scope mounted before Core's
+`/admin`. `elearning_api::ElearningModule` holds the module's state and its file storage
+(`S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PRESIGN_TTL_SECS`:
+required, the API refuses to start without them; it only signs URLs, the stacks use throwaway
+credentials). Its `AdminMiddleware` reads the state of the application, so
+`tests/routing_test.rs` gives one. A k6 module may export `readBudgets` for the reads that need a
+budget of their own.
+
 The contract is merged as JSON (`swagger.rs::ApiDoc::openapi()` returns a `serde_json::Value`): a
 schema two modules define differently under one name is renamed after its module in each of them
 (`MessageUser`, `ProjectUser`) and every `$ref` follows; schemas that are identical or unique keep
