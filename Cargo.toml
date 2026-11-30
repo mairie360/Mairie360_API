@@ -1,7 +1,7 @@
 # One workspace for the whole API: this root package is the server (binary `mairie360_api`, the
 # merged OpenAPI document and the probes); each business module is a library crate under `crates/`.
 [workspace]
-members = [".", "crates/calendar", "crates/message", "crates/project"]
+members = [".", "crates/calendar", "crates/elearning", "crates/message", "crates/project"]
 resolver = "2"
 
 [package]
@@ -12,6 +12,7 @@ edition = "2021"
 [dependencies]
 actix-web = "4"
 calendar_api = { path = "crates/calendar" }
+elearning_api = { path = "crates/elearning" }
 mairie360_api_lib = { version = "6.0.0", features = ["otel", "tracing-actix"] }
 message_api = { path = "crates/message" }
 percent-encoding = "2.3"
@@ -24,6 +25,8 @@ utoipa = { version = "6", features = ["actix_extras", "yaml"] }
 utoipa-swagger-ui = { version = "10", features = ["actix-web"] }
 
 [dev-dependencies]
+# Implements the ELearning file storage trait for the module tests.
+async-trait = "0.1.89"
 # Captures the request log of actix's `Logger` in the request_log tests (MAIR-290).
 log = "0.4"
 mairie360_api_lib = { version = "6.0.0", features = ["test-utils"] }

@@ -40,6 +40,8 @@ impl Connection {
 pub struct ModuleStates {
     /// Events, their members and the calendar view, as `calendar_api`.
     pub calendar: web::Data<AppState>,
+    /// Courses, their attachments, progress and certificates, as `elearning_api`.
+    pub elearning: elearning_api::ElearningModule,
     /// Chats, messages and their realtime delivery, as `message_api`.
     pub message: message_api::MessageModule,
     /// Projects, tasks, statuses, templates and members, as `project_api`.
@@ -48,10 +50,15 @@ pub struct ModuleStates {
 
 impl ModuleStates {
     /// One pool per module, from `<MODULE>_DB_USER` / `<MODULE>_DB_PASSWORD` (`CALENDAR_...`,
-    /// `MESSAGE_...`, `PROJECT_...`).
+    /// `ELEARNING_...`, `MESSAGE_...`, `PROJECT_...`).
     pub async fn from_env(connection: &Connection) -> Self {
         Self {
             calendar: connection.state_as("CALENDAR").await,
+            // The API refuses to start without the S3 configuration of the attachments.
+            elearning: elearning_api::ElearningModule::from_env(
+                connection.state_as("ELEARNING").await,
+            )
+            .unwrap_or_else(|error| panic!("S3 file storage of the ELearning module: {error}")),
             // Also starts the relay and the listener of the WebSocket events.
             message: message_api::MessageModule::start(
                 connection.state_as("MESSAGE").await,
@@ -66,6 +73,7 @@ impl ModuleStates {
     pub fn named(&self) -> Vec<(&'static str, &AppState)> {
         vec![
             ("calendar", self.calendar.get_ref()),
+            ("elearning", self.elearning.state.get_ref()),
             ("message", self.message.state.get_ref()),
             ("project", self.project.get_ref()),
         ]

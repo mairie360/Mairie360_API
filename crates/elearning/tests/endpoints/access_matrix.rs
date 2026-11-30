@@ -187,8 +187,11 @@ fn request(name: &str, f: &Fixtures, target: i32, joiner: i32) -> TestRequest {
         .replace("{attachment_id}", &f.attachment.to_string())
         .replace("{user_id}", &target.to_string());
     let body = match name {
-        "POST /api/v1/admin/elearning/formations/{formation_id}/" => Some(json!({ "user_id": joiner })),
-        "POST /api/v1/admin/elearning/formations/" | "PATCH /api/v1/admin/elearning/formations/{formation_id}/" => {
+        "POST /api/v1/admin/elearning/formations/{formation_id}/" => {
+            Some(json!({ "user_id": joiner }))
+        }
+        "POST /api/v1/admin/elearning/formations/"
+        | "PATCH /api/v1/admin/elearning/formations/{formation_id}/" => {
             Some(json!({ "name": "Matrice d'accès" }))
         }
         "POST /api/v1/admin/elearning/formations/{formation_id}/reminders/" => Some(json!({})),

@@ -55,8 +55,6 @@ pub fn scope() -> actix_web::Scope {
         .service(catalog::endpoint::get_my_catalog)
         .service(summary::endpoint::get_my_summary)
         .service(certificates::endpoint::get_my_certificates)
-        .service(
-            actix_web::web::scope("/search").configure(crate::endpoints::v1::search::config),
-        )
+        .service(actix_web::web::scope("/search").configure(crate::endpoints::v1::search::config))
         .configure(formation_id::config)
 }

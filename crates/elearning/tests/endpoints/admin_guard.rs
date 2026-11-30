@@ -69,7 +69,9 @@ async fn plain_agent_cannot_unenrol_someone_else() {
     enrol(ctx.db(), victim_id, course_id).await;
 
     let req = TestRequest::delete()
-        .uri(&format!("/api/v1/admin/elearning/users/{victim_id}/{course_id}/"))
+        .uri(&format!(
+            "/api/v1/admin/elearning/users/{victim_id}/{course_id}/"
+        ))
         .insert_header(("Authorization", jwt_for(agent_id)));
     assert_eq!(status_of!(app, req), StatusCode::FORBIDDEN);
     assert!(is_enrolled(&ctx, victim_id, course_id).await);
@@ -106,7 +108,9 @@ async fn admin_can_enrol_read_and_unenrol() {
     assert_eq!(status_of!(app, req), StatusCode::OK);
 
     let req = TestRequest::delete()
-        .uri(&format!("/api/v1/admin/elearning/users/{agent_id}/{course_id}/"))
+        .uri(&format!(
+            "/api/v1/admin/elearning/users/{agent_id}/{course_id}/"
+        ))
         .insert_header(("Authorization", admin_jwt.as_str()));
     assert!(status_of!(app, req).is_success());
     assert!(!is_enrolled(&ctx, agent_id, course_id).await);

@@ -62,7 +62,10 @@ async fn the_learners_of_a_formation_are_paged_by_name_with_their_progress() {
     complete(db, zola, course, first).await;
     archive_user(db, archived).await;
 
-    let body = admin_get!(app, &format!("/api/v1/admin/elearning/formations/{course}/learners/"));
+    let body = admin_get!(
+        app,
+        &format!("/api/v1/admin/elearning/formations/{course}/learners/")
+    );
     assert_eq!(body["formation_id"], course);
     assert_eq!(body["total"], 2, "{body}");
     assert_eq!(body["limit"], 50);
@@ -155,7 +158,10 @@ async fn the_agents_list_searches_names_and_leaves_out_a_formation_learners() {
 
     let body = admin_get!(
         app,
-        &format!("/api/v1/admin/elearning/users/?search=%20{}%20", tag.to_lowercase())
+        &format!(
+            "/api/v1/admin/elearning/users/?search=%20{}%20",
+            tag.to_lowercase()
+        )
     );
     assert_eq!(
         ids(&body["users"], "id"),
@@ -200,7 +206,10 @@ async fn the_agents_list_refuses_invalid_filters() {
         assert_eq!(status_of!(app, req), StatusCode::BAD_REQUEST, "{query}");
     }
     let req = TestRequest::get()
-        .uri(&format!("/api/v1/admin/elearning/users/?search={}", "a".repeat(100)))
+        .uri(&format!(
+            "/api/v1/admin/elearning/users/?search={}",
+            "a".repeat(100)
+        ))
         .insert_header(("Authorization", admin()));
     assert_eq!(status_of!(app, req), StatusCode::OK);
 

@@ -34,7 +34,9 @@ async fn the_admin_routes_of_the_v2_refuse_a_plain_agent() {
             .set_json(body.clone()),
         TestRequest::delete().uri(&format!("/api/v1/admin/elearning/formations/{course}/")),
         TestRequest::post()
-            .uri(&format!("/api/v1/admin/elearning/formations/{course}/reminders/"))
+            .uri(&format!(
+                "/api/v1/admin/elearning/formations/{course}/reminders/"
+            ))
             .set_json(json!({})),
     ] {
         let req = req.insert_header(("Authorization", agent.clone()));
@@ -69,7 +71,9 @@ async fn the_indicators_count_enrolments_progress_and_late_agents() {
     archive_user(ctx.db(), archived).await;
 
     let req = TestRequest::post()
-        .uri(&format!("/api/v1/admin/elearning/formations/{course}/reminders/"))
+        .uri(&format!(
+            "/api/v1/admin/elearning/formations/{course}/reminders/"
+        ))
         .insert_header(("Authorization", admin()))
         .set_json(json!({ "user_ids": [late] }));
     assert_eq!(status_of!(app, req), StatusCode::OK);
@@ -141,7 +145,9 @@ async fn reminders_only_reach_the_unfinished_agents_of_a_mandatory_formation() {
     complete(ctx.db(), finished, course, module).await;
     let remind = |course: &str, body: Value| {
         TestRequest::post()
-            .uri(&format!("/api/v1/admin/elearning/formations/{course}/reminders/"))
+            .uri(&format!(
+                "/api/v1/admin/elearning/formations/{course}/reminders/"
+            ))
             .insert_header(("Authorization", admin()))
             .set_json(body)
     };
@@ -405,12 +411,18 @@ async fn a_formation_is_replaced_keeping_the_listed_rows() {
     assert_eq!(
         status_of!(
             app,
-            patch("/api/v1/admin/elearning/formations/2147483647/", body(json!([])))
+            patch(
+                "/api/v1/admin/elearning/formations/2147483647/",
+                body(json!([]))
+            )
         ),
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        status_of!(app, patch("/api/v1/admin/elearning/formations/abc/", body(json!([])))),
+        status_of!(
+            app,
+            patch("/api/v1/admin/elearning/formations/abc/", body(json!([])))
+        ),
         StatusCode::BAD_REQUEST
     );
 
@@ -489,7 +501,10 @@ async fn a_formation_is_deleted_with_everything_it_holds() {
     assert_eq!(count_rows(ctx.db(), "course_modules", course).await, 0);
     assert_eq!(status_of!(app, delete(uri)), StatusCode::NOT_FOUND);
     assert_eq!(
-        status_of!(app, delete("/api/v1/admin/elearning/formations/abc/".to_string())),
+        status_of!(
+            app,
+            delete("/api/v1/admin/elearning/formations/abc/".to_string())
+        ),
         StatusCode::BAD_REQUEST
     );
     let req = TestRequest::get()

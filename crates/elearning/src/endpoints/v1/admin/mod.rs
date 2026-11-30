@@ -63,10 +63,7 @@ impl AdminUserDetailsQuery {
 /// The administration routes of the module: `/admin/elearning/...`, behind `AdminMiddleware`.
 /// `states` are the module's own state and storage (see [`crate::endpoints::mount`]); the
 /// middleware changes the type of the scope, so they are bound here.
-pub fn configure(
-    cfg: &mut actix_web::web::ServiceConfig,
-    states: Option<&crate::ElearningModule>,
-) {
+pub fn configure(cfg: &mut actix_web::web::ServiceConfig, states: Option<&crate::ElearningModule>) {
     let scope = actix_web::web::scope("/admin/elearning").app_data(crate::endpoints::path_config());
     let scope = match states {
         Some(module) => scope

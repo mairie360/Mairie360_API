@@ -159,7 +159,9 @@ async fn mair_290_the_span_of_a_refused_body_holds_no_value_of_the_request() {
     exporter.reset();
 
     let request = TestRequest::post()
-        .uri(&format!("/api/v1/admin/elearning/formations/1/?search={MARKER}"))
+        .uri(&format!(
+            "/api/v1/admin/elearning/formations/1/?search={MARKER}"
+        ))
         .insert_header(("Authorization", jwt_for(admin)))
         .set_json(serde_json::json!({ "user_id": MARKER }))
         .to_request();
@@ -171,7 +173,10 @@ async fn mair_290_the_span_of_a_refused_body_holds_no_value_of_the_request() {
     let spans = exporter.get_finished_spans().unwrap();
     let span = spans
         .iter()
-        .find(|span| span.name.starts_with("POST /api/v1/admin/elearning/formations/"))
+        .find(|span| {
+            span.name
+                .starts_with("POST /api/v1/admin/elearning/formations/")
+        })
         .unwrap_or_else(|| panic!("no span named {ENROL_ROUTE}: {spans:#?}"));
     assert_eq!(
         attribute(span, "http.target"),

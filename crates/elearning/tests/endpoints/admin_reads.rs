@@ -69,7 +69,10 @@ async fn admin_reads_the_catalogue_and_a_formation() {
     let body = get_json!(app, "/api/v1/admin/elearning/formations/?limit=1");
     assert_eq!(body["formations"].as_array().unwrap().len(), 1);
 
-    let body = get_json!(app, &format!("/api/v1/admin/elearning/formations/{course_id}/"));
+    let body = get_json!(
+        app,
+        &format!("/api/v1/admin/elearning/formations/{course_id}/")
+    );
     assert_eq!(body["modules"][0]["id"], module_id);
     assert_eq!(body["modules"][0]["content"], serde_json::Value::Null);
 
@@ -97,7 +100,10 @@ async fn admin_reads_the_progress_of_an_agent() {
     assert_eq!(body["formations"][0]["progress_status"], "NotStarted");
     assert_eq!(body["formations"][0]["modules"][0]["id"], module_id);
 
-    let body = get_json!(app, &format!("/api/v1/admin/elearning/users/{agent_id}/{course_id}/"));
+    let body = get_json!(
+        app,
+        &format!("/api/v1/admin/elearning/users/{agent_id}/{course_id}/")
+    );
     assert_eq!(body["modules"][0]["id"], module_id);
     assert_eq!(body["modules"][0]["is_completed"], false);
 }
