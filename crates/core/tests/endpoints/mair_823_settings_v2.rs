@@ -4,10 +4,10 @@
 use crate::common::core_db_url;
 use crate::common::fake_resend;
 use crate::common::get_raw_pool;
+use crate::common::sessions::CreateSessionQueryView;
 use actix_web::{http::StatusCode, test, web, App};
-use core_api::database::sessions::create_session::CreateSessionQueryView;
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use core_api::rate_limit::RateLimits;
 use core_api::session_jwt::generate_session_jwt;
 use mairie360_api_lib::test_setup::redis_setup::start_redis_container;
@@ -32,7 +32,7 @@ macro_rules! init_app {
             App::new()
                 .app_data($state.clone())
                 .app_data(web::Data::new(RateLimits::default()))
-                .configure(public_config)
+                .app_data(crate::common::password_check::password_check().await)
                 .service(
                     web::scope("/api")
                         .wrap(actix_web::middleware::from_fn(session_guard))
@@ -78,19 +78,18 @@ async fn create_account(raw: &PgPool) -> (u64, String) {
 }
 
 /// Opens a session for `user_id` as the login does; returns its id and its JWT.
-async fn open_session(state: &web::Data<AppState>, user_id: u64) -> (Uuid, String) {
+async fn open_session(user_id: u64) -> (Uuid, String) {
     let session_id = Uuid::new_v4();
-    state
-        .get_smart_db()
-        .execute(CreateSessionQueryView::with_id(
-            session_id,
-            user_id,
-            &core_api::refresh_token::hash(&Uuid::new_v4().to_string()),
-            "Firefox on Linux",
-            std::net::IpAddr::from([203, 0, 113, 7]),
-        ))
-        .await
-        .unwrap();
+    CreateSessionQueryView::with_id(
+        session_id,
+        user_id,
+        &core_api::refresh_token::hash(&Uuid::new_v4().to_string()),
+        "Firefox on Linux",
+        std::net::IpAddr::from([203, 0, 113, 7]),
+    )
+    .open()
+    .await
+    .unwrap();
     (
         session_id,
         generate_session_jwt(user_id, session_id, "").unwrap(),
@@ -123,8 +122,8 @@ async fn mair_823_revoke_one_other_session_by_id() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
     let (user, _) = create_account(&raw).await;
-    let (current, jwt) = open_session(&state, user).await;
-    let (other, other_jwt) = open_session(&state, user).await;
+    let (current, jwt) = open_session(user).await;
+    let (other, other_jwt) = open_session(user).await;
 
     assert_eq!(
         status!(app, delete_session(&jwt, &other.to_string()).to_request()),
@@ -158,8 +157,8 @@ async fn mair_823_revoke_by_id_refuses_the_current_and_foreign_sessions() {
     let app = init_app!(state);
     let (user, _) = create_account(&raw).await;
     let (stranger, _) = create_account(&raw).await;
-    let (current, jwt) = open_session(&state, user).await;
-    let (foreign, _) = open_session(&state, stranger).await;
+    let (current, jwt) = open_session(user).await;
+    let (foreign, _) = open_session(stranger).await;
 
     assert_eq!(
         status!(app, delete_session(&jwt, &current.to_string()).to_request()),
@@ -182,9 +181,9 @@ async fn mair_823_revoke_others_keeps_the_current_session() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
     let (user, _) = create_account(&raw).await;
-    let (current, jwt) = open_session(&state, user).await;
-    let (a, _) = open_session(&state, user).await;
-    let (b, _) = open_session(&state, user).await;
+    let (current, jwt) = open_session(user).await;
+    let (a, _) = open_session(user).await;
+    let (b, _) = open_session(user).await;
 
     let req = test::TestRequest::post()
         .uri("/api/v1/sessions/revoke-others")
@@ -212,8 +211,8 @@ async fn mair_823_change_password_revokes_the_other_sessions() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
     let (user, _) = create_account(&raw).await;
-    let (current, jwt) = open_session(&state, user).await;
-    let (other, _) = open_session(&state, user).await;
+    let (current, jwt) = open_session(user).await;
+    let (other, _) = open_session(user).await;
 
     assert_eq!(
         status!(
@@ -237,7 +236,7 @@ async fn mair_823_change_password_refusals() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
     let (user, _) = create_account(&raw).await;
-    let (_, jwt) = open_session(&state, user).await;
+    let (_, jwt) = open_session(user).await;
 
     // Shorter than 8 characters: refused before any check.
     assert_eq!(
@@ -316,7 +315,7 @@ async fn mair_823_new_preferences_through_the_routes() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
     let (user, _) = create_account(&raw).await;
-    let (_, jwt) = open_session(&state, user).await;
+    let (_, jwt) = open_session(user).await;
 
     let req = test::TestRequest::patch()
         .uri("/api/v1/user/me/preferences/")

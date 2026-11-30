@@ -1,4 +1,4 @@
-//! The code under test connects as `elearning_api`, never as the superuser (MAIR-556): a
+//! The code under test connects as `mairie360_api`, never as the superuser (MAIR-556): a
 //! superuser ignores the grants of Database's `api_grants.sql`, so a query the API may not run in
 //! staging would pass here.
 
@@ -51,7 +51,7 @@ fn sqlstate(error: &ApiLibError) -> Option<String> {
 }
 
 #[tokio::test]
-async fn the_code_under_test_runs_as_elearning_api() {
+async fn the_code_under_test_runs_as_mairie360_api() {
     let db = get_smart_db().await;
 
     let role: Role = db
@@ -63,29 +63,29 @@ async fn the_code_under_test_runs_as_elearning_api() {
         .await
         .unwrap();
 
-    assert_eq!(role.name, "elearning_api");
+    assert_eq!(role.name, "mairie360_api");
     assert!(!role.superuser);
 }
 
 #[tokio::test]
-async fn elearning_api_is_held_to_its_grants() {
+async fn mairie360_api_is_held_to_its_grants() {
     let db = get_smart_db().await;
 
-    // The API never reads the sessions of the core domain: the grants refuse it, as in staging.
+    // The access log is written by `check_access()` alone: the grants refuse it, as in staging.
     let error = run(
         &db,
-        "SELECT to_jsonb(t) FROM (SELECT id FROM sessions LIMIT 1) t",
+        "SELECT to_jsonb(t) FROM (SELECT user_id FROM access_logs LIMIT 1) t",
     )
     .await
-    .expect_err("elearning_api must not read sessions");
+    .expect_err("mairie360_api must not read the access log");
     assert_eq!(sqlstate(&error).as_deref(), Some("42501"));
 
-    // Nor the columns of `users` outside its column grants.
+    // Nor the journal of the compliance service.
     let error = run(
         &db,
-        "SELECT to_jsonb(t) FROM (SELECT password FROM users LIMIT 1) t",
+        "SELECT to_jsonb(t) FROM (SELECT id FROM compliance_journal LIMIT 1) t",
     )
     .await
-    .expect_err("elearning_api must not read users.password");
+    .expect_err("mairie360_api must not read the compliance journal");
     assert_eq!(sqlstate(&error).as_deref(), Some("42501"));
 }

@@ -6,7 +6,6 @@ use mairie360_api_lib::state::AppState;
 use utoipa::OpenApi;
 
 use crate::database::ping::PingQueryView;
-use crate::modules::ModuleStates;
 
 /// Longest time a dependency check may take before it counts as down. Keep the readiness probe's
 /// `timeoutSeconds` above it.
@@ -41,10 +40,8 @@ pub async fn health() -> impl Responder {
     path = "ready",
     tag = "probes",
     summary = "Readiness probe",
-    description = "Runs `SELECT 1` on Postgres, as the server and as each module (every module \
-        has its own role and connection pool), and reads a key on Redis, each bounded by 2 seconds. \
-        Answers `200` when all answer, `503` naming the unreachable dependencies otherwise \
-        (`postgres (project)` for the pool of a module). \
+    description = "Runs `SELECT 1` on Postgres and reads a key on Redis, each bounded by 2 seconds. \
+        Answers `200` when both answer, `503` naming the unreachable dependencies otherwise. \
         Kubernetes stops routing traffic to a pod that is not ready, without restarting it.",
     responses(
         (status = 200, description = "Postgres and Redis both answered.", body = String,
@@ -55,34 +52,17 @@ pub async fn health() -> impl Responder {
     )
 )]
 #[get("/ready")]
-pub async fn ready(
-    state: web::Data<AppState>,
-    modules: Option<web::Data<ModuleStates>>,
-) -> impl Responder {
+pub async fn ready(state: web::Data<AppState>) -> impl Responder {
     let postgres = postgres_answers(&state);
     let redis =
         within_timeout(async { state.get_redis().key_exist(REDIS_PROBE_KEY).await.is_ok() });
-    // Each module has a pool of its own (its Postgres role): one of them can be refused or
-    // exhausted while the others answer.
-    let module_pools = async {
-        let mut down = Vec::new();
-        if let Some(modules) = &modules {
-            for (name, module_state) in modules.named() {
-                if !postgres_answers(module_state).await {
-                    down.push(format!("postgres ({name})"));
-                }
-            }
-        }
-        down
-    };
-    let (postgres, redis, modules_down) = tokio::join!(postgres, redis, module_pools);
+    let (postgres, redis) = tokio::join!(postgres, redis);
 
-    let mut down: Vec<String> = [("postgres", postgres), ("redis", redis)]
+    let down: Vec<String> = [("postgres", postgres), ("redis", redis)]
         .into_iter()
         .filter(|(_, up)| !up)
         .map(|(name, _)| name.to_owned())
         .collect();
-    down.extend(modules_down);
     if down.is_empty() {
         HttpResponse::Ok().body("ready")
     } else {

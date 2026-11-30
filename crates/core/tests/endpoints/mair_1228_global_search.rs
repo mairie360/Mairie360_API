@@ -6,8 +6,8 @@ use crate::common::{
     users::{archive_user, create_user, unique_marker},
 };
 use actix_web::{http::StatusCode, test, web, App};
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use mairie360_api_lib::jwt_manager::generate_jwt;
 use mairie360_api_lib::{security::JwtMiddleware, state::AppState};
 use serde_json::Value;
@@ -23,15 +23,12 @@ static INIT: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
 macro_rules! init_app {
     ($state:expr) => {
         test::init_service(
-            App::new()
-                .app_data($state.clone())
-                .configure(public_config)
-                .service(
-                    web::scope("/api")
-                        .wrap(actix_web::middleware::from_fn(session_guard))
-                        .wrap(JwtMiddleware)
-                        .configure(config),
-                ),
+            App::new().app_data($state.clone()).service(
+                web::scope("/api")
+                    .wrap(actix_web::middleware::from_fn(session_guard))
+                    .wrap(JwtMiddleware)
+                    .configure(config),
+            ),
         )
         .await
     };

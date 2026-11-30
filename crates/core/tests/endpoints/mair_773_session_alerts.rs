@@ -1,12 +1,12 @@
-//! MAIR-773: a front proxy reports a use of a session from another device. Core closes the session,
-//! publishes it to every API, e-mails the agent and the administrators, and the Login screen and the
-//! administration read the alert and the sign-in journal.
+//! MAIR-773: a front proxy reports a use of a session from another device. This API closes the
+//! session, publishes it to every API and queues the alert (the authentication API e-mails it), and
+//! the Login screen and the administration read the alert and the sign-in journal.
 
+use crate::common::sessions::CreateSessionQueryView;
 use crate::common::{core_db_url, fake_resend, get_raw_pool};
 use actix_web::{http::StatusCode, test, web, App};
-use core_api::database::sessions::create_session::CreateSessionQueryView;
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use core_api::session_jwt::generate_session_jwt;
 use mairie360_api_lib::jwt_manager::{read_session_state, SessionStatus};
 use mairie360_api_lib::test_setup::queries_setup::ADMIN_ID;
@@ -26,15 +26,12 @@ static INIT: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
 macro_rules! init_app {
     ($state:expr) => {
         test::init_service(
-            App::new()
-                .app_data($state.clone())
-                .configure(public_config)
-                .service(
-                    web::scope("/api")
-                        .wrap(actix_web::middleware::from_fn(session_guard))
-                        .wrap(JwtMiddleware)
-                        .configure(config),
-                ),
+            App::new().app_data($state.clone()).service(
+                web::scope("/api")
+                    .wrap(actix_web::middleware::from_fn(session_guard))
+                    .wrap(JwtMiddleware)
+                    .configure(config),
+            ),
         )
         .await
     };
@@ -78,19 +75,18 @@ async fn create_account(raw: &PgPool) -> (u64, String) {
     (u64::try_from(id).unwrap(), email)
 }
 
-async fn open_session(state: &web::Data<AppState>, user_id: u64) -> (Uuid, String) {
+async fn open_session(user_id: u64) -> (Uuid, String) {
     let session_id = Uuid::new_v4();
-    state
-        .get_smart_db()
-        .execute(CreateSessionQueryView::with_id(
-            session_id,
-            user_id,
-            &core_api::refresh_token::hash(&Uuid::new_v4().to_string()),
-            "Firefox on Linux",
-            std::net::IpAddr::from([192, 0, 2, 10]),
-        ))
-        .await
-        .unwrap();
+    CreateSessionQueryView::with_id(
+        session_id,
+        user_id,
+        &core_api::refresh_token::hash(&Uuid::new_v4().to_string()),
+        "Firefox on Linux",
+        std::net::IpAddr::from([192, 0, 2, 10]),
+    )
+    .open()
+    .await
+    .unwrap();
     (
         session_id,
         generate_session_jwt(user_id, session_id, "").unwrap(),
@@ -108,11 +104,11 @@ fn report(jwt: &str, level: &str) -> test::TestRequest {
         .set_json(json!({ "level": level, "ip_address": "198.51.100.23", "device_info": "Thief browser" }))
 }
 
-/// A session of the seeded administrator: Core's `session_guard` refuses a JWT whose session is not in
+/// A session of the seeded administrator: the `session_guard` refuses a JWT whose session is not in
 /// the database.
-async fn admin_jwt(state: &web::Data<AppState>) -> String {
+async fn admin_jwt() -> String {
     let admin = u64::try_from(*ADMIN_ID.get().unwrap()).unwrap();
-    open_session(state, admin).await.1
+    open_session(admin).await.1
 }
 
 #[tokio::test]
@@ -120,7 +116,7 @@ async fn mair_773_a_possible_theft_closes_the_session_and_the_next_sign_in_reads
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
     let (user, _) = create_account(&raw).await;
-    let (sid, jwt) = open_session(&state, user).await;
+    let (sid, jwt) = open_session(user).await;
 
     let (status, body) = call!(app, report(&jwt, "possible").to_request());
     assert_eq!(status, StatusCode::OK);
@@ -148,7 +144,7 @@ async fn mair_773_a_possible_theft_closes_the_session_and_the_next_sign_in_reads
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // The next session reads the alert, acknowledges it, and it is no longer pending.
-    let (_, next) = open_session(&state, user).await;
+    let (_, next) = open_session(user).await;
     let pending = || {
         test::TestRequest::get()
             .uri("/api/v1/user/me/security-alert/")
@@ -191,7 +187,7 @@ async fn mair_773_a_possible_theft_closes_the_session_and_the_next_sign_in_reads
         app,
         test::TestRequest::get()
             .uri("/api/v1/admin/security-alerts/")
-            .insert_header(bearer(&admin_jwt(&state).await))
+            .insert_header(bearer(&admin_jwt().await))
             .to_request()
     );
     assert_eq!(status, StatusCode::OK);
@@ -207,7 +203,7 @@ async fn mair_773_a_possible_theft_closes_the_session_and_the_next_sign_in_reads
         app,
         test::TestRequest::get()
             .uri(&format!("/api/v1/admin/users/{user}/connection-logs"))
-            .insert_header(bearer(&admin_jwt(&state).await))
+            .insert_header(bearer(&admin_jwt().await))
             .to_request()
     );
     assert_eq!(status, StatusCode::OK);
@@ -223,7 +219,7 @@ async fn mair_773_a_network_change_with_a_valid_proof_keeps_the_session() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
     let (user, _) = create_account(&raw).await;
-    let (sid, jwt) = open_session(&state, user).await;
+    let (sid, jwt) = open_session(user).await;
 
     let (status, body) = call!(app, report(&jwt, "ip_change").to_request());
     assert_eq!(status, StatusCode::OK);
@@ -249,7 +245,7 @@ async fn mair_773_invalid_reports_are_refused() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
     let (user, _) = create_account(&raw).await;
-    let (_, jwt) = open_session(&state, user).await;
+    let (_, jwt) = open_session(user).await;
 
     assert_eq!(
         call!(app, report(&jwt, "stolen").to_request()).0,
@@ -282,7 +278,7 @@ async fn mair_773_a_report_of_a_deleted_session_is_refused_by_the_session_guard(
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
     let (user, _) = create_account(&raw).await;
-    let (sid, jwt) = open_session(&state, user).await;
+    let (sid, jwt) = open_session(user).await;
     sqlx::query("DELETE FROM sessions WHERE id = $1")
         .bind(sid)
         .execute(&raw)
@@ -302,100 +298,52 @@ async fn mair_773_the_connection_logs_of_an_unknown_user_answer_404() {
         app,
         test::TestRequest::get()
             .uri("/api/v1/admin/users/999999999/connection-logs")
-            .insert_header(bearer(&admin_jwt(&state).await))
+            .insert_header(bearer(&admin_jwt().await))
             .to_request()
     );
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// The alert is only queued here: the authentication API e-mails it, this API sends nothing and
+/// leaves the delivery columns untouched.
 #[tokio::test]
 #[serial(process_env, fake_resend)]
-async fn mair_773_alerts_are_e_mailed_to_the_agent_and_the_administrators_once() {
-    let (state, raw, _redis) = setup().await;
-    let app = init_app!(state);
-    let emails = fake_resend::account_emails();
+async fn mair_1239_a_report_queues_the_alert_and_e_mails_nothing() {
+    std::sync::LazyLock::force(&INIT);
+    let (_redis, redis_config) = start_redis_container().await;
+    let state = web::Data::new(AppState::new(redis_config.url.clone(), core_db_url().await).await);
+    let raw = get_raw_pool(crate::common::own_db_url().await).await;
+    let app = test::init_service(
+        App::new()
+            .app_data(state.clone())
+            .app_data(fake_resend::account_emails())
+            .service(
+                web::scope("/api")
+                    .wrap(actix_web::middleware::from_fn(session_guard))
+                    .wrap(JwtMiddleware)
+                    .configure(config),
+            ),
+    )
+    .await;
     let (user, email) = create_account(&raw).await;
-    let (_, jwt) = open_session(&state, user).await;
+    let (_, jwt) = open_session(user).await;
+
     assert_eq!(
         call!(app, report(&jwt, "certain").to_request()).0,
         StatusCode::OK
     );
 
-    assert_eq!(
-        core_api::session_alerts::deliver_pending(&state, &emails).await,
-        1
-    );
-    let sent = fake_resend::sent_to(&email);
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    let variables = &sent[0]["template"]["variables"];
-    assert_eq!(variables["CERTAINTY"], json!("certaine"));
-    // Only the beginning of the address, and the way to a new password.
-    assert_eq!(variables["IP_ADDRESS"], json!("198.51.xxx.xxx"));
-    assert_eq!(variables["DEVICE"], json!("Thief browser"));
-    assert!(variables["CHANGE_PASSWORD_URL"]
-        .as_str()
-        .unwrap()
-        .ends_with("/forgot-password"));
-    assert!(sent[0].to_string().contains("account-session-alert"));
-    let to_admin = fake_resend::sent_to("admin@test.com");
-    assert!(to_admin
-        .iter()
-        .any(|e| e.to_string().contains("admin-session-alert")
-            && e["template"]["variables"]["AGENT_NAME"] == json!("Alice Martin")));
-
-    // Sent once: the sweep finds nothing more.
-    assert_eq!(
-        core_api::session_alerts::deliver_pending(&state, &emails).await,
-        0
-    );
-    let sent_at: bool = sqlx::query_scalar(
-        "SELECT sent_at IS NOT NULL FROM session_security_alerts WHERE user_id = $1",
-    )
-    .bind(i32::try_from(user).unwrap())
-    .fetch_one(&raw)
-    .await
-    .unwrap();
-    assert!(sent_at);
-}
-
-#[tokio::test]
-#[serial(process_env, fake_resend)]
-async fn mair_773_a_refused_e_mail_is_retried_later() {
-    let (state, raw, _redis) = setup().await;
-    let app = init_app!(state);
-    let emails = fake_resend::account_emails();
-    let (user, _) = create_account(&raw).await;
-    let (_, jwt) = open_session(&state, user).await;
-    assert_eq!(
-        call!(app, report(&jwt, "possible").to_request()).0,
-        StatusCode::OK
-    );
-
-    {
-        let _failing = fake_resend::FailingGuard::set();
-        assert_eq!(
-            core_api::session_alerts::deliver_pending(&state, &emails).await,
-            0
-        );
-    }
     let row = sqlx::query(
-        "SELECT attempts, last_error, sent_at IS NULL AS unsent FROM session_security_alerts WHERE user_id = $1",
+        "SELECT level, attempts, sent_at IS NULL AS unsent FROM session_security_alerts WHERE user_id = $1",
     )
     .bind(i32::try_from(user).unwrap())
     .fetch_one(&raw)
     .await
     .unwrap();
-    assert_eq!(row.get::<i32, _>("attempts"), 1);
-    assert!(row.get::<Option<String>, _>("last_error").is_some());
+    assert_eq!(row.get::<String, _>("level"), "certain");
+    assert_eq!(row.get::<i32, _>("attempts"), 0);
     assert!(row.get::<bool, _>("unsent"));
-    // The next attempt waits a minute: move the last one back and sweep again.
-    sqlx::query("UPDATE session_security_alerts SET last_attempt_at = now() - interval '2 minutes' WHERE user_id = $1")
-        .bind(i32::try_from(user).unwrap())
-        .execute(&raw)
-        .await
-        .unwrap();
-    assert_eq!(
-        core_api::session_alerts::deliver_pending(&state, &emails).await,
-        1
-    );
+    // Let a background delivery, if there were one, reach the fake Resend.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(fake_resend::sent_to(&email).is_empty());
 }

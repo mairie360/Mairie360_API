@@ -9,6 +9,12 @@
       "enabled": true
     },
     {
+      "key": "authBaseUrl",
+      "value": "http://localhost:3007",
+      "type": "default",
+      "enabled": true
+    },
+    {
       "key": "admin_user_id",
       "value": "1",
       "type": "default",

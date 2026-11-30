@@ -12,9 +12,9 @@
 use actix_web::dev::ServiceResponse;
 use actix_web::test::TestRequest;
 use actix_web::{http::StatusCode, test, web, App};
+use core_api::endpoints::config;
 use core_api::endpoints::last_admin::LAST_ADMIN_MESSAGE;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use mairie360_api_lib::jwt_manager::generate_jwt;
 use mairie360_api_lib::test_setup::isolated::{isolated_db, IsolatedDb};
 use mairie360_api_lib::test_setup::queries_setup::{seed_password_hash, ADMIN_ID};
@@ -31,15 +31,12 @@ static INIT: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
 macro_rules! init_app {
     ($state:expr) => {
         test::init_service(
-            App::new()
-                .app_data($state.clone())
-                .configure(public_config)
-                .service(
-                    web::scope("/api")
-                        .wrap(actix_web::middleware::from_fn(session_guard))
-                        .wrap(JwtMiddleware)
-                        .configure(config),
-                ),
+            App::new().app_data($state.clone()).service(
+                web::scope("/api")
+                    .wrap(actix_web::middleware::from_fn(session_guard))
+                    .wrap(JwtMiddleware)
+                    .configure(config),
+            ),
         )
         .await
     };
@@ -100,7 +97,7 @@ async fn fixture() -> Fixture {
         .connect(&db.url())
         .await
         .unwrap();
-    let state = web::Data::new(AppState::new(String::new(), db.url_as("core_api")).await);
+    let state = web::Data::new(AppState::new(String::new(), db.url_as("mairie360_api")).await);
     let admin_role = role_id(&raw, "Admin").await;
     let user_role = role_id(&raw, "User").await;
     sqlx::query("UPDATE user_roles SET role_id = $1 WHERE role_id = $2 AND user_id <> $3")

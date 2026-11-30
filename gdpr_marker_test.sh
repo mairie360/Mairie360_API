@@ -21,7 +21,7 @@ export IMAGE_REF
 echo "==> API image under test: $IMAGE_REF"
 
 # Fresh Ed25519 key pair for this run: the API gets its public key, and ADMIN_JWT (sub=1, the Admin
-# seeded by liquibase, valid 2 hours) is signed with it like Core signs it (MAIR-680,
+# seeded by liquibase, valid 2 hours) is signed with it like the authentication API signs it (MAIR-680,
 # test_secrets.sh). No key or token is committed.
 # shellcheck source=test_secrets.sh
 source "$(dirname "$0")/test_secrets.sh" || exit 1

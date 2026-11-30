@@ -8,9 +8,9 @@
 use crate::common::core_db_url_for;
 use actix_web::http::header::CONTENT_TYPE;
 use actix_web::{http::Method, http::StatusCode, test, web, App};
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
 use core_api::endpoints::swagger::ApiDoc;
-use core_api::endpoints::{config, public_config};
 use mairie360_api_lib::jwt_manager::generate_jwt;
 use mairie360_api_lib::test_setup::isolated::isolated_db;
 use mairie360_api_lib::test_setup::queries_setup::ADMIN_ID;
@@ -85,15 +85,12 @@ async fn a_path_id_that_is_not_an_integer_answers_the_documented_400() {
     let db = isolated_db().await;
     let state = web::Data::new(AppState::new(String::new(), core_db_url_for(&db)).await);
     let app = test::init_service(
-        App::new()
-            .app_data(state.clone())
-            .configure(public_config)
-            .service(
-                web::scope("/api")
-                    .wrap(actix_web::middleware::from_fn(session_guard))
-                    .wrap(JwtMiddleware)
-                    .configure(config),
-            ),
+        App::new().app_data(state.clone()).service(
+            web::scope("/api")
+                .wrap(actix_web::middleware::from_fn(session_guard))
+                .wrap(JwtMiddleware)
+                .configure(config),
+        ),
     )
     .await;
     let admin = generate_jwt(&ADMIN_ID.get().unwrap().to_string(), "admin").unwrap();

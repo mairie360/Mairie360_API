@@ -1,12 +1,10 @@
 //! `POST /api/v1/user/me/password`: the signed-in user changes their own password (MAIR-823,
 //! Settings "Sécurité" tab).
 
-use crate::database::auth::user_password::{GetUserPasswordQueryView, UserPassword};
-use crate::database::ids::id_to_sql;
+use crate::auth_client::PasswordCheck;
 use crate::database::sessions::revoke_user_sessions::RevokeUserSessionsQueryView;
 use crate::database::users::patch_user::PatchUserQueryView;
 use crate::endpoints::db_error;
-use crate::endpoints::v1::auth::login::endpoint::is_password_valid;
 use crate::endpoints::v1::user::me::password::view::ChangePasswordView;
 use crate::endpoints::validation::ValidatedJson;
 use crate::passwords;
@@ -70,21 +68,23 @@ fn database_error(context: &str, e: &ApiLibError) -> ChangePasswordError {
 /// user in one transaction (MAIR-420). Returns the revoked sessions, to publish after the commit.
 async fn change_password(
     state: &AppState,
+    checker: &PasswordCheck,
     user_id: u64,
     keep: Option<Uuid>,
     view: &ChangePasswordView,
 ) -> Result<Vec<Uuid>, ChangePasswordError> {
     let smart_db = state.get_smart_db();
-    let stored: UserPassword = smart_db
-        .fetch_one(&GetUserPasswordQueryView::new(user_id))
-        .await
-        .map_err(|e| database_error("change password: read the current hash", &e))?;
-    // An account without a password answers like a wrong one: it sets its first password through
+    // The authentication API compares the password with the hash: this API cannot read it. An
+    // account without a password answers like a wrong one: it sets its first password through
     // the e-mailed link.
-    let Some(hash) = stored.password() else {
-        return Err(ChangePasswordError::WrongPassword);
-    };
-    if !is_password_valid(id_to_sql(user_id), view.current_password(), hash).await {
+    let valid = checker
+        .is_password_of(user_id, view.current_password())
+        .await
+        .map_err(|e| {
+            tracing::error!("Change password: {e}");
+            ChangePasswordError::Database
+        })?;
+    if !valid {
         return Err(ChangePasswordError::WrongPassword);
     }
     if view.new_password() == view.current_password() {
@@ -193,6 +193,7 @@ pub async fn change_my_password(
     view: ValidatedJson<ChangePasswordView>,
     request: HttpRequest,
     state: web::Data<AppState>,
+    checker: web::Data<PasswordCheck>,
     limits: Option<web::Data<RateLimits>>,
 ) -> Result<impl Responder, ChangePasswordError> {
     // MAIR-746: every check spends the budget before the hash is compared.
@@ -211,6 +212,7 @@ pub async fn change_my_password(
     }
     let revoked = change_password(
         &state,
+        &checker,
         user.id,
         current_session_id(&request),
         &view.into_inner(),

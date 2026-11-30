@@ -5,8 +5,8 @@
 
 use crate::common::{core_db_url, redis_url};
 use actix_web::{http::StatusCode, test, web, App};
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use mairie360_api_lib::jwt_manager::generate_jwt;
 use mairie360_api_lib::test_setup::queries_setup::ADMIN_ID;
 use mairie360_api_lib::{security::JwtMiddleware, state::AppState};
@@ -21,15 +21,12 @@ static INIT: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
 macro_rules! init_app {
     ($state:expr) => {
         test::init_service(
-            App::new()
-                .app_data($state.clone())
-                .configure(public_config)
-                .service(
-                    web::scope("/api")
-                        .wrap(actix_web::middleware::from_fn(session_guard))
-                        .wrap(JwtMiddleware)
-                        .configure(config),
-                ),
+            App::new().app_data($state.clone()).service(
+                web::scope("/api")
+                    .wrap(actix_web::middleware::from_fn(session_guard))
+                    .wrap(JwtMiddleware)
+                    .configure(config),
+            ),
         )
         .await
     };
@@ -82,12 +79,6 @@ fn reset(user: u64, password: &str) -> test::TestRequest {
         .set_json(json!({ "new_password": password }))
 }
 
-fn login(email: &str, password: &str) -> test::TestRequest {
-    test::TestRequest::post()
-        .uri("/api/v1/auth/login")
-        .set_json(json!({ "email": email, "password": password, "device_info": "test suite" }))
-}
-
 #[tokio::test]
 async fn mair_1183_a_password_containing_the_email_local_part_is_accepted() {
     std::sync::LazyLock::force(&INIT);
@@ -106,14 +97,16 @@ async fn mair_1183_a_password_containing_the_email_local_part_is_accepted() {
     let (status, body) = call!(app, reset(user, &final_password));
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 
-    let (status, body) = call!(app, login(&email, &final_password));
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "the reset password opens a session, with no first-connection step: {body}"
-    );
-    let session: Value = serde_json::from_str(&body).unwrap();
-    assert!(session["refresh_token"].is_string(), "{body}");
+    // The reset password is the one of the account, with no first-connection step left.
+    let raw = crate::common::get_raw_pool(crate::common::own_db_url().await).await;
+    let (stored, first_connect): (String, bool) =
+        sqlx::query_as("SELECT password, first_connect FROM users WHERE id = $1")
+            .bind(i32::try_from(user).unwrap())
+            .fetch_one(&raw)
+            .await
+            .unwrap();
+    assert!(mairie360_api_lib::password::verify_password(&final_password, &stored).unwrap());
+    assert!(!first_connect);
 }
 
 #[tokio::test]

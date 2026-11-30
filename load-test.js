@@ -196,7 +196,6 @@ function latencyThresholds(coverage, budgetMs) {
 }
 
 export const options = {
-  // setup() creates the sign-in accounts of the Core module (four argon2 hashes each).
   setupTimeout: '5m',
   scenarios: {
     // Each of the three only when the modules that run have operations for it.
@@ -284,10 +283,6 @@ export const websocketScenario = message.websocketScenario;
 
 export function chatPollScenario(data) {
   message.chatPollScenario(data.message);
-}
-
-export function loginRushScenario(data) {
-  core.loginRushScenario(data.core);
 }
 
 // The coverage sets of the Core module: the GDPR exports at their own rate (the arrival rate paces

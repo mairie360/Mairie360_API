@@ -1,5 +1,6 @@
-//! MAIR-680: Core signs session JWTs with its Ed25519 key, publishes the public key as a JWKS, and
-//! refuses every HS256 token (no `JWT_SECRET` since `mairie360_api_lib` 6.0.0).
+//! MAIR-680: session JWTs are signed with an Ed25519 key (by the authentication API, which also
+//! publishes the public key as a JWKS); this API accepts them and refuses every HS256 token (no
+//! `JWT_SECRET` since `mairie360_api_lib` 6.0.0).
 //!
 //! Own test binary: the key variables are process-wide, and this one checks the exact keys set.
 #![allow(clippy::cast_possible_wrap)]
@@ -7,10 +8,11 @@
 #[allow(dead_code, unused_imports)]
 mod common;
 
+use crate::common::sessions::CreateSessionQueryView;
 use actix_web::{http::StatusCode, test, web, App};
-use core_api::database::sessions::create_session::CreateSessionQueryView;
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config, v1::sessions::REFRESH_PATH};
+use core_api::session_jwt::generate_session_jwt;
 use jsonwebtoken::{decode_header, encode, Algorithm, EncodingKey, Header};
 use mairie360_api_lib::jwt_manager::{
     decode_jwt, parse_public_keys, parse_signing_key, Claims, SESSION_JWT_AUDIENCE,
@@ -19,7 +21,6 @@ use mairie360_api_lib::jwt_manager::{
 use mairie360_api_lib::test_setup::http_setup::{test_jwt_private_key, TEST_JWT_PUBLIC_KEY};
 use mairie360_api_lib::test_setup::redis_setup::start_redis_container;
 use mairie360_api_lib::{security::JwtMiddleware, state::AppState};
-use serde_json::{json, Value};
 use uuid::Uuid;
 
 /// An attacker's key pair: never published in `JWT_PUBLIC_KEY`.
@@ -49,15 +50,12 @@ static INIT: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
 macro_rules! init_app {
     ($state:expr) => {
         test::init_service(
-            App::new()
-                .app_data($state.clone())
-                .configure(public_config)
-                .service(
-                    web::scope("/api")
-                        .wrap(actix_web::middleware::from_fn(session_guard))
-                        .wrap(JwtMiddleware)
-                        .configure(config),
-                ),
+            App::new().app_data($state.clone()).service(
+                web::scope("/api")
+                    .wrap(actix_web::middleware::from_fn(session_guard))
+                    .wrap(JwtMiddleware)
+                    .configure(config),
+            ),
         )
         .await
     };
@@ -86,26 +84,29 @@ async fn state() -> (impl Drop, web::Data<AppState>) {
     std::sync::LazyLock::force(&INIT);
     let (redis_container, redis) = start_redis_container().await;
     let state = web::Data::new(
-        AppState::new(redis.url.clone(), common::own_db().await.url_as("core_api")).await,
+        AppState::new(
+            redis.url.clone(),
+            common::own_db().await.url_as("mairie360_api"),
+        )
+        .await,
     );
     (redis_container, state)
 }
 
-/// Opens a session for the seeded Admin (id 1) and returns its refresh token.
-async fn open_session(state: &web::Data<AppState>) -> String {
-    let refresh_token = format!("mair_680_{}", Uuid::new_v4());
-    state
-        .get_smart_db()
-        .execute(CreateSessionQueryView::with_id(
-            Uuid::new_v4(),
-            1,
-            &core_api::refresh_token::hash(&refresh_token),
-            "mair-680",
-            std::net::IpAddr::from([127, 0, 0, 1]),
-        ))
-        .await
-        .unwrap();
-    refresh_token
+/// Opens a session for the seeded Admin (id 1) and returns its id.
+async fn open_session() -> Uuid {
+    let session_id = Uuid::new_v4();
+    CreateSessionQueryView::with_id(
+        session_id,
+        1,
+        &core_api::refresh_token::hash(&format!("mair_680_{}", Uuid::new_v4())),
+        "mair-680",
+        std::net::IpAddr::from([127, 0, 0, 1]),
+    )
+    .open()
+    .await
+    .unwrap();
+    session_id
 }
 
 fn bearer(jwt: &str) -> (&'static str, String) {
@@ -113,30 +114,13 @@ fn bearer(jwt: &str) -> (&'static str, String) {
 }
 
 #[tokio::test]
-async fn mair_680_core_issues_eddsa_jwts_accepted_by_its_routes() {
+async fn mair_680_eddsa_session_jwts_are_accepted_by_the_routes() {
     let (_redis, state) = state().await;
     let app = init_app!(state);
-    let refresh_token = open_session(&state).await;
+    // Signed like the authentication API signs them, for a session it opened.
+    let jwt = generate_session_jwt(1, open_session().await, "").unwrap();
 
-    let resp = test::call_service(
-        &app,
-        test::TestRequest::post()
-            .uri(REFRESH_PATH)
-            .set_json(json!({ "refresh_token": refresh_token }))
-            .to_request(),
-    )
-    .await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let jwt = resp
-        .headers()
-        .get("Authorization")
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .trim_start_matches("Bearer ")
-        .to_string();
-
-    // Signed with Core's key: EdDSA, its kid, iss and aud.
+    // EdDSA, the kid of the published key, iss and aud.
     let header = decode_header(&jwt).unwrap();
     assert_eq!(header.alg, Algorithm::EdDSA);
     assert_eq!(header.kid, Some(core_kid()));
@@ -185,7 +169,7 @@ async fn mair_680_forged_admin_tokens_are_refused() {
     let legacy = encode(
         &Header::new(Algorithm::HS256),
         &Claims::new("1", "Admin", in_one_hour()),
-        &EncodingKey::from_secret(b"0123456789abcdef0123456789abcdef"),
+        &EncodingKey::from_secret(b"0123456789abcdef0123456789abcdef").unwrap(),
     )
     .unwrap();
 
@@ -202,34 +186,4 @@ async fn mair_680_forged_admin_tokens_are_refused() {
             );
         }
     }
-}
-
-#[tokio::test]
-async fn mair_680_jwks_publishes_the_public_key_only() {
-    let (_redis, state) = state().await;
-    let app = init_app!(state);
-    let resp = test::call_service(
-        &app,
-        test::TestRequest::get()
-            .uri("/api/v1/auth/jwks")
-            .to_request(),
-    )
-    .await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    assert!(resp
-        .headers()
-        .get("Cache-Control")
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .contains("max-age=300"));
-    let body: Value = test::read_body_json(resp).await;
-    let keys = body["keys"].as_array().unwrap();
-    assert_eq!(keys.len(), 1);
-    assert_eq!(keys[0]["kid"], core_kid());
-    assert_eq!(keys[0]["kty"], "OKP");
-    assert_eq!(keys[0]["crv"], "Ed25519");
-    assert_eq!(keys[0]["alg"], "EdDSA");
-    assert_eq!(keys[0]["use"], "sig");
-    assert!(keys[0].get("d").is_none(), "no private part");
 }

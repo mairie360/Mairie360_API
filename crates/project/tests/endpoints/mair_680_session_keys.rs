@@ -16,7 +16,7 @@ fn hs256_token(user_id: u64, secret: &[u8]) -> String {
     encode(
         &Header::default(),
         &Claims::new(&user_id.to_string(), "Admin", now() + 3600),
-        &EncodingKey::from_secret(secret),
+        &EncodingKey::from_secret(secret).unwrap(),
     )
     .unwrap()
 }

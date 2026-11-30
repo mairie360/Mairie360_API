@@ -17,7 +17,7 @@ fn hs256(user_id: u64, secret: &[u8]) -> TestRequest {
     let token = encode(
         &Header::default(),
         &Claims::new(&user_id.to_string(), "admin", now() + 3600),
-        &EncodingKey::from_secret(secret),
+        &EncodingKey::from_secret(secret).unwrap(),
     )
     .unwrap();
     TestRequest::default().insert_header(("Authorization", format!("Bearer {token}")))

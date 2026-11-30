@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Mairie 360 API integration tests",
-    "description": "Smoke tests replayed by newman in CI (MAIR-117). `baseUrl` is injected by docker-compose-integration.yml; the default in environment.json targets a local stack. The API only holds Core's public key (MAIR-680): integration_test.sh signs EdDSA JWTs with the run's key pair (test_secrets.sh) for the seeded Admin (user 1) and a plain user (user 2, seeded by init-test.sql), plus a forged and an expired one, and passes them with --env-var (the Postman sandbox cannot sign EdDSA); the pre-request script only forges the HS256 token that must be refused. The template has no business endpoint: this collection covers the service probes, the OpenAPI document and the JWT gate. A new API keeps these folders and adds its own scenario (see the sibling APIs for the pattern).",
+    "description": "Smoke tests replayed by newman in CI (MAIR-117). `baseUrl` (this API) and `authBaseUrl` (the authentication API of the stack, where the journeys sign their accounts in and renew their sessions) are injected by docker-compose-integration.yml; the defaults in environment.json target a local stack. The API only holds the public key of the session tokens (MAIR-680): integration_test.sh signs EdDSA JWTs with the run's key pair (test_secrets.sh) for the seeded Admin (user 1) and a plain user (user 2, seeded by init-test.sql), plus a forged and an expired one, and passes them with --env-var (the Postman sandbox cannot sign EdDSA); the pre-request script only forges the HS256 token that must be refused. The template has no business endpoint: this collection covers the service probes, the OpenAPI document and the JWT gate. A new API keeps these folders and adds its own scenario (see the sibling APIs for the pattern).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "event": [
@@ -164,8 +164,11 @@
           "};",
           "// A request may opt out with `pm.variables.set('openapi_contract', 'skip')` in its pre-request",
           "// script, saying why (API_template checks its JWT gate on an undocumented scope).",
+          "// The journeys sign their accounts in through the authentication API (`authBaseUrl`): its answers",
+          "// are documented by its own contract, not by the spec of the API under test.",
+          "const sentToAuth = pm.request.url.toString().startsWith(pm.environment.get('authBaseUrl'));",
           "if (pm.collectionVariables.get('openapi_spec') && !pm.request.url.getPath().startsWith('/api-docs')",
-          "    && pm.variables.get('openapi_contract') !== 'skip') {",
+          "    && !sentToAuth && pm.variables.get('openapi_contract') !== 'skip') {",
           "    openapi.check(",
           "        openapi.spec(),",
           "        pm.request.method.toLowerCase(),",
@@ -29461,9 +29464,10 @@
               "}",
               "// Admin routes need the seeded Admin (user 1), who has no known password, and the refusal cases",
               "// need a second plain account (created by the collection, `other_user_id`): forge their JWTs with",
-              "// the claims { sub, role, exp } and have them signed like Core signs them (EdDSA, this run's key,",
-              "// MAIR-680) by the stack's test-only signer (`jwtSignerUrl`, tests/postman/jwt-signer.js): the",
-              "// sandbox cannot sign Ed25519 and Core refuses every HS256 token since mairie360_api_lib 6.0.0.",
+              "// the claims { sub, role, exp } and have them signed like the authentication API signs them (EdDSA,",
+              "// this run's key, MAIR-680) by the stack's test-only signer (`jwtSignerUrl`,",
+              "// tests/postman/jwt-signer.js): the sandbox cannot sign Ed25519 and the API refuses every HS256",
+              "// token since mairie360_api_lib 6.0.0.",
               "const signJwt = (claims, done) => pm.sendRequest({",
               "    url: `${pm.environment.get('jwtSignerUrl')}/sign`,",
               "    method: 'POST',",
@@ -29486,11 +29490,11 @@
               "    pm.environment.set('role_name', `newman-role-${Date.now()}`);",
               "}",
               "",
-              "// The public authentication routes are limited per client address (src/rate_limit.rs:",
-              "// login_per_ip 30 per minute, password_token_per_ip 10 per 15 minutes, …) and the collection",
-              "// replays more than those budgets. newman sits on the trusted docker network (TRUSTED_PROXIES),",
-              "// so each such request announces its own documentation address (RFC 5737): the per-account",
-              "// and per-user budgets (and the MAIR-746 429 case) still apply.",
+              "// The sign-in routes, served by the authentication API (`authBaseUrl`), are limited per client",
+              "// address (login_per_ip 30 per minute, password_token_per_ip 10 per 15 minutes, …) and the",
+              "// collection replays more than those budgets. newman sits on the trusted docker network",
+              "// (TRUSTED_PROXIES), so each such request announces its own documentation address (RFC 5737):",
+              "// the per-account and per-user budgets (and the MAIR-746 429 case) still apply.",
               "if (pm.request.url.getPath().startsWith('/api/v1/auth/')) {",
               "    const client = Number(pm.collectionVariables.get('auth_client') || '0') + 1;",
               "    pm.collectionVariables.set('auth_client', String(client));",
@@ -29579,9 +29583,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -29593,47 +29597,6 @@
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"email\": \"{{other_user_email}}\",\n  \"password\": \"{{test_user_password}}\",\n  \"device_info\": \"newman\"\n}"
-                }
-              }
-            },
-            {
-              "name": "Changing the password with a malformed body is rejected",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/force_change_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "force_change_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{other_first_token}}\"\n}"
                 }
               }
             },
@@ -29708,9 +29671,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/force_change_password",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/force_change_password",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -29757,57 +29720,6 @@
                     "exec": [
                       "pm.test(\"Status is 401\", function () {",
                       "    pm.response.to.have.status(401);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "Login with unknown credentials is rejected",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"nobody@mairie360.test\",\n  \"password\": \"WrongPassword!123\",\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});",
-                      "pm.test(\"Body matches the expected text\", function () {",
-                      "    pm.expect(pm.response.text()).to.eql(\"Invalid credentials provided.\");",
                       "});"
                     ]
                   }
@@ -30000,9 +29912,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -30053,9 +29965,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/force_change_password",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/force_change_password",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -30088,409 +30000,6 @@
                 }
               ],
               "response": []
-            },
-            {
-              "name": "Reusing the first-connection token is rejected",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/force_change_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "force_change_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{first_connection_token}}\",\n  \"new_password\": \"{{test_user_new_password}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 403\", function () {",
-                      "    pm.response.to.have.status(403);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "Login with the old password is rejected",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{test_user_email}}\",\n  \"password\": \"{{test_user_password}}\",\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "Login with a malformed body is rejected",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{test_user_email}}\"\n}"
-                }
-              }
-            },
-            {
-              "name": "Forgot password with an invalid e-mail is rejected",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/forgot_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "forgot_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"not-an-email\"\n}"
-                }
-              }
-            },
-            {
-              "name": "Forgot password sends the reset e-mail",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "// The reset link lands in the fake Resend's request journal (tests/fake-resend/README.md).",
-                      "pm.sendRequest({",
-                      "    url: `${pm.environment.get('fakeResendUrl')}/__admin/requests/find`,",
-                      "    method: 'POST',",
-                      "    header: { 'Content-Type': 'application/json' },",
-                      "    body: { mode: 'raw', raw: JSON.stringify({ method: 'POST', url: '/emails', bodyPatterns: [{ matchesJsonPath: `$.to[?(@ == '${pm.environment.get('test_user_email')}')]` }] }) },",
-                      "}, (err, res) => {",
-                      "    pm.test('The reset e-mail carries a token', () => {",
-                      "        pm.expect(err).to.not.be.ok;",
-                      "        const requests = res.json().requests;",
-                      "        pm.expect(requests).to.not.be.empty;",
-                      "        const email = JSON.parse(requests[requests.length - 1].body);",
-                      "        const token = /[?&]token=([0-9a-f-]{36})/.exec(email.template.variables.RESET_URL);",
-                      "        pm.expect(token, 'token in RESET_URL').to.be.ok;",
-                      "        pm.environment.set('reset_token', token[1]);",
-                      "    });",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/forgot_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "forgot_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{test_user_email}}\"\n}"
-                }
-              }
-            },
-            {
-              "name": "Reset password with a malformed body is rejected",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "reset_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{reset_token}}\"\n}"
-                }
-              }
-            },
-            {
-              "name": "Reset password with an unknown token is rejected",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "reset_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"00000000-0000-4000-8000-000000000000\",\n  \"new_password\": \"{{test_user_new_password}}\",\n  \"device_info\": \"newman\"\n}"
-                }
-              }
-            },
-            {
-              "name": "Reset password with the e-mailed token opens a session",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test(\"Body carries a refresh token\", function () {",
-                      "    pm.expect(pm.response.json().refresh_token).to.be.a('string').and.not.empty;",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "reset_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{reset_token}}\",\n  \"new_password\": \"{{test_user_new_password}}\",\n  \"device_info\": \"newman\"\n}"
-                }
-              }
-            },
-            {
-              "name": "The reset token cannot be used twice",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "reset_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{reset_token}}\",\n  \"new_password\": \"{{test_user_new_password}}\",\n  \"device_info\": \"newman\"\n}"
-                }
-              }
             },
             {
               "name": "Login",
@@ -30504,9 +30013,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -30668,9 +30177,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/reset_password",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -30682,95 +30191,6 @@
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"token\": \"{{invitation_token}}\",\n  \"new_password\": \"Chosen!Pass456\",\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                      "pm.test('Body carries a refresh token', () => pm.expect(pm.response.json().refresh_token).to.be.a('string').and.not.empty);"
-                    ]
-                  }
-                }
-              ]
-            },
-            {
-              "name": "The invitation link works only once",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "reset_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{invitation_token}}\",\n  \"new_password\": \"Chosen!Pass456\",\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 401', () => pm.response.to.have.status(401));"
-                    ]
-                  }
-                }
-              ]
-            },
-            {
-              "name": "The invited agent signs in with the password they chose",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{invited_email}}\",\n  \"password\": \"Chosen!Pass456\",\n  \"device_info\": \"newman\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -30820,9 +30240,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -30964,96 +30384,6 @@
               "response": []
             },
             {
-              "name": "MAIR-696 Confirming with a malformed body is rejected",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 400', () => pm.response.to.have.status(400));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/confirm_email",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "confirm_email"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-696 Confirming with an unknown token answers 401",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 401', () => pm.response.to.have.status(401));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/confirm_email",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "confirm_email"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"00000000-0000-4000-8000-000000000000\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
               "name": "MAIR-696 The link confirms the new address and alerts the former one",
               "event": [
                 {
@@ -31090,9 +30420,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/confirm_email",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/confirm_email",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -31151,51 +30481,6 @@
                     "me",
                     ""
                   ]
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-696 The link works only once",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 401', () => pm.response.to.have.status(401));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/confirm_email",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "confirm_email"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{mair_696_token}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
                 }
               },
               "response": []
@@ -31317,53 +30602,6 @@
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"first_name\": \"Paul\",\n  \"last_name\": \"Taker\",\n  \"email\": \"{{mair_696_taken_email}}\",\n  \"password\": \"Provisional!123\",\n  \"phone_number\": \"0612345678\",\n  \"phone_country\": \"FR\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-696 The link of an address taken since answers 409",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 409', () => pm.response.to.have.status(409));",
-                      "pm.test('The answer does not say whose address it is', () => pm.expect(pm.response.text()).to.eql('Another account already uses this e-mail address.'));",
-                      "['mair_696_new_email','mair_696_taken_email','mair_696_token','mair_696_late_token','mair_696_jwt'].forEach((k) => pm.environment.unset(k));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/confirm_email",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "confirm_email"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{mair_696_late_token}}\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -31942,9 +31180,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -31983,104 +31221,6 @@
               "response": []
             },
             {
-              "name": "MAIR-805 The second step with a malformed body is rejected",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login/2fa",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login",
-                    "2fa"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{tf_login_token}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-805 The second step with a wrong code answers 401",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login/2fa",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login",
-                    "2fa"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{tf_login_token}}\",\n  \"code\": \"000000\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
               "name": "MAIR-805 The second step with the code of the application opens the session",
               "request": {
                 "method": "POST",
@@ -32092,9 +31232,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login/2fa",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login/2fa",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -32147,55 +31287,6 @@
               "response": []
             },
             {
-              "name": "MAIR-805 The login token is single use",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login/2fa",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login",
-                    "2fa"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{tf_login_token}}\",\n  \"code\": \"{{tf_totp}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
               "name": "MAIR-805 A second login answers 202 again",
               "request": {
                 "method": "POST",
@@ -32207,9 +31298,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -32256,9 +31347,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login/2fa",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login/2fa",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -32297,224 +31388,6 @@
                       "    pm.response.to.have.status(200);",
                       "});",
                       "pm.test('Authorization header carries a Bearer JWT', () => { pm.expect(pm.response.headers.get('Authorization')).to.match(/^Bearer /); });"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-806 A third login answers 202 for the spent-code checks",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{tf_email}}\",\n  \"password\": \"{{test_user_new_password}}\",\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 202\", function () {",
-                      "    pm.response.to.have.status(202);",
-                      "});",
-                      "pm.environment.set('tf_login_token', pm.response.json().token);"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-806 A spent backup code is told apart from a wrong code",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login/2fa",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login",
-                    "2fa"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{tf_login_token}}\",\n  \"code\": \"{{tf_code}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "const codes = JSON.parse(pm.environment.get('tf_codes')); pm.environment.set('tf_code', codes[0]);"
-                    ]
-                  }
-                },
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});",
-                      "pm.test('Plain-text body names the spent code', () => { pm.expect(pm.response.text()).to.eql('Backup code already used.'); });",
-                      "pm.test('No JWT', () => { pm.expect(pm.response.headers.has('Authorization')).to.be.false; });"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-806 A backup code that was never issued stays the generic refusal",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login/2fa",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login",
-                    "2fa"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{tf_login_token}}\",\n  \"code\": \"zzzz-zzzz\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});",
-                      "pm.test('Generic refusal, not the spent-code answer', () => { pm.expect(pm.response.text()).to.eql('Invalid verification code.'); });"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-806 After a spent code another backup code signs in on the same token",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login/2fa",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login",
-                    "2fa"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{tf_login_token}}\",\n  \"code\": \"{{tf_code}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "const codes = JSON.parse(pm.environment.get('tf_codes')); pm.environment.set('tf_code', codes[2]);"
-                    ]
-                  }
-                },
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test('Authorization header carries a Bearer JWT', () => { pm.expect(pm.response.headers.get('Authorization')).to.match(/^Bearer [A-Za-z0-9\\-_]+\\.[A-Za-z0-9\\-_]+\\.[A-Za-z0-9\\-_]+$/); });"
                     ]
                   }
                 }
@@ -33252,9 +32125,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -33405,119 +32278,6 @@
                       "const codes = pm.response.json().backup_codes;",
                       "pm.test('Ten backup codes are returned, once', () => { pm.expect(codes).to.have.lengthOf(10); });",
                       "pm.environment.set('tf_codes', JSON.stringify(codes));"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-805 Forgot password sends the reset e-mail of the protected account",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/forgot_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "forgot_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{tf_email}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.sendRequest({",
-                      "    url: `${pm.environment.get('fakeResendUrl')}/__admin/requests/find`,",
-                      "    method: 'POST',",
-                      "    header: { 'Content-Type': 'application/json' },",
-                      "    body: { mode: 'raw', raw: JSON.stringify({ method: 'POST', url: '/emails', bodyPatterns: [{ matchesJsonPath: `$.to[?(@ == '${pm.environment.get('tf_email')}')]` }] }) },",
-                      "}, (err, res) => {",
-                      "    pm.test('The reset e-mail carries a token', () => {",
-                      "        pm.expect(err).to.not.be.ok;",
-                      "        const requests = res.json().requests;",
-                      "        pm.expect(requests).to.not.be.empty;",
-                      "        const email = JSON.parse(requests[requests.length - 1].body);",
-                      "        const token = /[?&]token=([0-9a-f-]{36})/.exec(email.template.variables.RESET_URL);",
-                      "        pm.expect(token, 'token in RESET_URL').to.be.ok;",
-                      "        pm.environment.set('tf_reset_token', token[1]);",
-                      "    });",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-805 Resetting the password of a protected account does not open a session",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "reset_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{tf_reset_token}}\",\n  \"new_password\": \"{{test_user_password}}\",\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 202\", function () {",
-                      "    pm.response.to.have.status(202);",
-                      "});",
-                      "pm.test('No JWT, the second step is announced', () => { pm.expect(pm.response.headers.has('Authorization')).to.be.false; pm.expect(pm.response.json().status).to.eql('2fa_required'); });"
                     ]
                   }
                 }
@@ -33940,9 +32700,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -34027,202 +32787,6 @@
               "response": []
             },
             {
-              "name": "MAIR-808 The enrolment setup with a malformed body is rejected",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/2fa/setup",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "2fa",
-                    "setup"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-808 The enrolment setup with an unknown token answers 401",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/2fa/setup",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "2fa",
-                    "setup"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"unknown-token\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-808 Confirming before the setup answers 404",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/2fa/confirm",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "2fa",
-                    "confirm"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{tf_setup_token}}\",\n  \"code\": \"123456\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 404\", function () {",
-                      "    pm.response.to.have.status(404);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-808 Confirming with a malformed body is rejected",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/2fa/confirm",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "2fa",
-                    "confirm"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{tf_setup_token}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
               "name": "MAIR-808 Start the mandatory enrolment",
               "request": {
                 "method": "POST",
@@ -34234,9 +32798,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/2fa/setup",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/2fa/setup",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -34275,56 +32839,6 @@
               "response": []
             },
             {
-              "name": "MAIR-808 A wrong first code answers 401 and enrols nothing",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/2fa/confirm",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "2fa",
-                    "confirm"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{tf_setup_token}}\",\n  \"code\": \"000000\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});",
-                      "pm.test('Still no session', () => { pm.expect(pm.response.headers.has('Authorization')).to.eql(false); });"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
               "name": "MAIR-808 The first code of the application opens the session",
               "request": {
                 "method": "POST",
@@ -34336,9 +32850,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/2fa/confirm",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/2fa/confirm",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -34393,55 +32907,6 @@
               "response": []
             },
             {
-              "name": "MAIR-808 The enrolment token is single use",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/2fa/confirm",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "2fa",
-                    "confirm"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{tf_setup_token}}\",\n  \"code\": \"{{tf_totp}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
               "name": "MAIR-808 The agent has the second factor now",
               "request": {
                 "method": "GET",
@@ -34482,56 +32947,6 @@
                       "    pm.response.to.have.status(200);",
                       "});",
                       "pm.test('Enabled, ten codes', () => { pm.expect(pm.response.json()).to.eql({ enabled: true, backup_codes_remaining: 10 }); });"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-808 The next login asks for the code like any protected account",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{tf_email}}\",\n  \"password\": \"{{test_user_password}}\",\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 202\", function () {",
-                      "    pm.response.to.have.status(202);",
-                      "});",
-                      "pm.test('Second step announced', () => { pm.expect(pm.response.json().status).to.eql('2fa_required'); });",
-                      "pm.test('MAIR-809 The second step carries no policy', () => { pm.expect(pm.response.json()).to.not.have.property('policy'); });"
                     ]
                   }
                 }
@@ -34768,55 +33183,6 @@
                       "    pm.response.to.have.status(201);",
                       "});",
                       "pm.environment.set('pk_user_id', pm.response.json().id);"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-810 Passkeys are refused while the administrator does not allow them (sign-in challenge)",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey/options",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey",
-                    "options"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 403\", function () {",
-                      "    pm.response.to.have.status(403);",
-                      "});"
                     ]
                   }
                 }
@@ -35579,304 +33945,6 @@
               "response": []
             },
             {
-              "name": "MAIR-810 The sign-in challenge names no account",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey/options",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey",
-                    "options"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "const body = pm.response.json();",
-                      "pm.test('A discoverable challenge', () => {",
-                      "    pm.expect(body.id).to.be.a('string').and.not.empty;",
-                      "    pm.expect(body.options.publicKey.rpId).to.eql('localhost');",
-                      "    pm.expect(body.options.publicKey.userVerification).to.eql('required');",
-                      "    pm.expect(body.options.publicKey.allowCredentials || []).to.be.empty;",
-                      "});",
-                      "pm.environment.set('pk_ceremony', body.id);"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-810 A sign-in without credential is rejected",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"id\": \"{{pk_ceremony}}\",\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-810 An unknown challenge is refused with the generic 401",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"id\": \"unknown-ceremony\",\n  \"credential\": {\n    \"id\": \"AAAA\",\n    \"rawId\": \"AAAA\",\n    \"type\": \"public-key\",\n    \"response\": {\n      \"authenticatorData\": \"AAAA\",\n      \"clientDataJSON\": \"AAAA\",\n      \"signature\": \"AAAA\",\n      \"userHandle\": null\n    },\n    \"extensions\": {}\n  },\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});",
-                      "pm.test('No session is opened', () => { pm.expect(pm.response.headers.has('Authorization')).to.eql(false); });"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-810 A forged answer on a real challenge is refused with the same 401",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"id\": \"{{pk_ceremony}}\",\n  \"credential\": {\n    \"id\": \"AAAA\",\n    \"rawId\": \"AAAA\",\n    \"type\": \"public-key\",\n    \"response\": {\n      \"authenticatorData\": \"AAAA\",\n      \"clientDataJSON\": \"AAAA\",\n      \"signature\": \"AAAA\",\n      \"userHandle\": null\n    },\n    \"extensions\": {}\n  },\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});",
-                      "pm.test('No session is opened', () => { pm.expect(pm.response.headers.has('Authorization')).to.eql(false); });"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-810 The challenge cannot be replayed",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"id\": \"{{pk_ceremony}}\",\n  \"credential\": {\n    \"id\": \"AAAA\",\n    \"rawId\": \"AAAA\",\n    \"type\": \"public-key\",\n    \"response\": {\n      \"authenticatorData\": \"AAAA\",\n      \"clientDataJSON\": \"AAAA\",\n      \"signature\": \"AAAA\",\n      \"userHandle\": null\n    },\n    \"extensions\": {}\n  },\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});",
-                      "pm.test('No session is opened', () => { pm.expect(pm.response.headers.has('Authorization')).to.eql(false); });"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-810 The password login still works for the agent",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{pk_email}}\",\n  \"password\": \"{{test_user_password}}\",\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('First connection or session, never refused', () => { pm.expect([200, 412]).to.include(pm.response.code); });"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
               "name": "MAIR-810 Cleanup: the administrator stops allowing passkeys",
               "request": {
                 "method": "PUT",
@@ -35942,9 +34010,9 @@
                 "method": "GET",
                 "header": [],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/jwks",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/jwks",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -36480,9 +34548,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/reset_password",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -36537,9 +34605,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -36826,9 +34894,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -37068,9 +35136,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -37251,9 +35319,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -37354,9 +35422,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -37620,9 +35688,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
+                  "raw": "{{authBaseUrl}}/api/v1/sessions/refresh",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -37663,59 +35731,6 @@
                       "    pm.environment.set(\"rotated_out_refresh_token\", pm.environment.get(\"refresh_token\"));",
                       "    pm.environment.set(\"refresh_token\", token);",
                       "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "Refreshing with a just rotated-out token renews nothing (superseded)",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt}}",
-                    "type": "text"
-                  },
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "sessions",
-                    "refresh"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"refresh_token\": \"{{rotated_out_refresh_token}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "// Replayed right after its rotation, the token is a concurrent renewal: 409, no new token.",
-                      "pm.test('Status is 409', () => pm.response.to.have.status(409));",
-                      "pm.test('The front is told to read the cookie again', () => pm.expect(pm.response.text()).to.eql('refresh_superseded'));"
                     ]
                   }
                 }
@@ -37858,51 +35873,6 @@
               }
             },
             {
-              "name": "Refreshing without a refresh token is rejected",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt}}"
-                  },
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "sessions",
-                    "refresh"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{}"
-                }
-              }
-            },
-            {
               "name": "Revoking without a refresh token is rejected",
               "event": [
                 {
@@ -37959,9 +35929,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -38265,9 +36235,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
+                  "raw": "{{authBaseUrl}}/api/v1/sessions/refresh",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -38331,9 +36301,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -39202,9 +37172,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -39336,9 +37306,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/logout",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/logout",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -39368,54 +37338,6 @@
                       "});",
                       "pm.test(\"Empty body\", function () {",
                       "    pm.expect(pm.response.text()).to.eql('');",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-692 The refresh token of the ended session is refused",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "sessions",
-                    "refresh"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"refresh_token\": \"{{refresh_692}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
                       "});"
                     ]
                   }
@@ -39455,150 +37377,6 @@
                     "exec": [
                       "pm.test(\"Status is 401\", function () {",
                       "    pm.response.to.have.status(401);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-692 Logging out again answers the same 204",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/logout",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "logout"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"refresh_token\": \"{{refresh_692}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 204\", function () {",
-                      "    pm.response.to.have.status(204);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-692 An unknown refresh token answers the same 204",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/logout",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "logout"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"refresh_token\": \"unknown-{{$guid}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 204\", function () {",
-                      "    pm.response.to.have.status(204);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "response": []
-            },
-            {
-              "name": "MAIR-692 A malformed body is refused",
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/logout",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "logout"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{refresh_692}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
                       "});"
                     ]
                   }
@@ -39820,552 +37598,6 @@
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"first_name\": \"Camille\",\n  \"last_name\": \"Lefebvre\",\n  \"email\": \"{{email_757}}\",\n  \"password\": \"Ecole-Jardin-Pont-2026\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-757 The first login asks for a new password",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 412\", function () {",
-                      "    pm.response.to.have.status(412);",
-                      "});",
-                      "pm.environment.set('first_token_757', pm.response.json().token);"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{email_757}}\",\n  \"password\": \"Ecole-Jardin-Pont-2026\",\n  \"device_info\": \"newman\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-757 A new password containing the first name is refused, the token stays usable",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});",
-                      "pm.test('The plain-text error names the broken rule', function () {",
-                      "    pm.expect(pm.response.headers.get('Content-Type')).to.include('text/plain');",
-                      "    pm.expect(pm.response.text()).to.include('first name');",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/force_change_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "force_change_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{first_token_757}}\",\n  \"new_password\": \"Camille-Mairie-2026\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-757 A compliant new password is accepted",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/force_change_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "force_change_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{first_token_757}}\",\n  \"new_password\": \"{{password_757}}\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-757 The agent signs in with the new password",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test('A session is opened', function () {",
-                      "    pm.expect(pm.response.json().refresh_token).to.be.a('string').and.not.empty;",
-                      "});",
-                      "pm.environment.unset('first_token_757');"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{email_757}}\",\n  \"password\": \"{{password_757}}\",\n  \"device_info\": \"newman\"\n}"
-                }
-              },
-              "response": []
-            }
-          ]
-        },
-        {
-          "name": "Refresh token reuse (MAIR-695)",
-          "item": [
-            {
-              "name": "MAIR-695 Sign in",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test(\"A session is opened\", function () {",
-                      "    pm.environment.set('jwt_695', pm.response.headers.get('Authorization').substring('Bearer '.length));",
-                      "    pm.environment.set('r1_695', pm.response.json().refresh_token);",
-                      "    pm.expect(pm.environment.get('r1_695')).to.be.a('string').and.not.empty;",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{test_user_email}}\",\n  \"password\": \"{{test_user_new_password}}\",\n  \"device_info\": \"two fronts\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-695 A front renews the session",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test(\"A new refresh token and JWT are issued\", function () {",
-                      "    const token = pm.response.json().refresh_token;",
-                      "    pm.expect(token).to.be.a(\"string\").and.not.empty;",
-                      "    pm.expect(pm.response.headers.get(\"Authorization\")).to.match(/^Bearer /);",
-                      "    pm.environment.set(\"r2_695\", token);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "sessions",
-                    "refresh"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"refresh_token\": \"{{r1_695}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-695 Another front renewing at the same time with the replaced token is told it was superseded",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 409', () => pm.response.to.have.status(409));",
-                      "pm.test('The front is told to read the cookie again', () => pm.expect(pm.response.text()).to.eql('refresh_superseded'));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "sessions",
-                    "refresh"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"refresh_token\": \"{{r1_695}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-695 Within the grace window the session stays open: the current token renews it",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test(\"A new refresh token and JWT are issued\", function () {",
-                      "    const token = pm.response.json().refresh_token;",
-                      "    pm.expect(token).to.be.a(\"string\").and.not.empty;",
-                      "    pm.expect(pm.response.headers.get(\"Authorization\")).to.match(/^Bearer /);",
-                      "    pm.environment.set(\"r3_695\", token);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "sessions",
-                    "refresh"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"refresh_token\": \"{{r2_695}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-695 The replaced token replayed after the grace window is refused",
-              "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "// The grace window is 10 seconds after the rotation that replaced this token.",
-                      "setTimeout(function () {}, 11000);"
-                    ]
-                  }
-                },
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});",
-                      "pm.test(\"Same plain-text answer as an unknown token\", function () {",
-                      "    pm.expect(pm.response.text()).to.eql(\"Session not found\");",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "sessions",
-                    "refresh"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"refresh_token\": \"{{r2_695}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-695 The whole session is revoked: the current token is refused",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});",
-                      "pm.test(\"Same plain-text answer as an unknown token\", function () {",
-                      "    pm.expect(pm.response.text()).to.eql(\"Session not found\");",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "sessions",
-                    "refresh"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"refresh_token\": \"{{r3_695}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-695 The whole session is revoked: its JWT is refused",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "GET",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  },
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt_695}}",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "sessions",
-                    ""
-                  ]
                 }
               },
               "response": []
@@ -45159,9 +42391,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -45494,9 +42726,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -46743,9 +43975,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -46792,9 +44024,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -47464,9 +44696,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -47789,9 +45021,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -48084,9 +45316,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -50381,9 +47613,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/reset_password",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -50438,9 +47670,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -50533,9 +47765,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
+                  "raw": "{{authBaseUrl}}/api/v1/sessions/refresh",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -50844,9 +48076,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/reset_password",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -51132,9 +48364,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -51631,357 +48863,6 @@
           ]
         },
         {
-          "name": "E-mail case on sign-in and reset (MAIR-694)",
-          "description": "MAIR-694: an agent typing their e-mail with capitals or surrounding spaces reaches their account, on the password login and on the forgotten-password journey; a wrong password is still refused.",
-          "item": [
-            {
-              "name": "MAIR-694 An administrator creates an account with a lowercase e-mail",
-              "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "// Unique per run, so the collection replays against a persistent database.",
-                      "pm.environment.set('email_694', `jean.dupont.694.${Date.now()}@mairie360.test`);",
-                      "pm.environment.set('email_694_typed', `  ${pm.environment.get('email_694').toUpperCase()}  `);",
-                      "pm.environment.set('password_694', 'Mair694-Reset!2026');"
-                    ]
-                  }
-                },
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 201\", function () {",
-                      "    pm.response.to.have.status(201);",
-                      "});",
-                      "pm.environment.set('user_694', pm.response.json().id);"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt_admin}}"
-                  },
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/admin/users/",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "admin",
-                    "users",
-                    ""
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"first_name\": \"Jean\",\n  \"last_name\": \"Dupont\",\n  \"email\": \"{{email_694}}\",\n  \"password\": \"{{test_user_password}}\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-694 An administrator sets its password, which ends the first connection",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 204\", function () {",
-                      "    pm.response.to.have.status(204);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "PATCH",
-                "header": [
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt_admin}}"
-                  },
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/admin/users/{{user_694}}/password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "admin",
-                    "users",
-                    "{{user_694}}",
-                    "password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"new_password\": \"{{test_user_new_password}}\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-694 The agent signs in with the e-mail typed in capitals",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test('A session is opened: Bearer JWT and refresh token', function () {",
-                      "    pm.expect(pm.response.headers.get('Authorization')).to.match(/^Bearer [A-Za-z0-9\\-_]+\\.[A-Za-z0-9\\-_]+\\.[A-Za-z0-9\\-_]+$/);",
-                      "    pm.expect(pm.response.json().refresh_token).to.be.a('string').and.not.empty;",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{email_694_typed}}\",\n  \"password\": \"{{test_user_new_password}}\",\n  \"device_info\": \"newman\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-694 A wrong password with the e-mail in capitals is still refused",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});",
-                      "pm.test('The error is plain text', function () {",
-                      "    pm.expect(pm.response.headers.get('Content-Type')).to.include('text/plain');",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{email_694_typed}}\",\n  \"password\": \"wrong-password-694\",\n  \"device_info\": \"newman\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-694 Forgot password with the e-mail in capitals e-mails the account",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.sendRequest({",
-                      "    url: `${pm.environment.get('fakeResendUrl')}/__admin/requests/find`,",
-                      "    method: 'POST',",
-                      "    header: { 'Content-Type': 'application/json' },",
-                      "    // Only the reset e-mail: the account receives other e-mails at that address too.",
-                      "    body: { mode: 'raw', raw: JSON.stringify({ method: 'POST', url: '/emails', bodyPatterns: [{ matchesJsonPath: `$.to[?(@ == '${pm.environment.get('email_694')}')]` }, { matchesJsonPath: '$.template.variables.RESET_URL' }] }) },",
-                      "}, (err, res) => {",
-                      "    pm.test('The reset e-mail reaches the account address, with a token', () => {",
-                      "        pm.expect(err).to.not.be.ok;",
-                      "        const requests = res.json().requests;",
-                      "        pm.expect(requests).to.have.lengthOf(1);",
-                      "        const token = /[?&]token=([0-9a-f-]{36})/.exec(JSON.parse(requests[0].body).template.variables.RESET_URL);",
-                      "        pm.expect(token, 'token in RESET_URL').to.be.ok;",
-                      "        pm.environment.set('reset_token_694', token[1]);",
-                      "    });",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/forgot_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "forgot_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{email_694_typed}}\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-694 The e-mailed token resets the password",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test('Body carries a refresh token', function () {",
-                      "    pm.expect(pm.response.json().refresh_token).to.be.a('string').and.not.empty;",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "reset_password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{reset_token_694}}\",\n  \"new_password\": \"{{password_694}}\",\n  \"device_info\": \"newman\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-694 The agent signs in with the new password and the lowercase e-mail",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.environment.unset('reset_token_694');"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{email_694}}\",\n  \"password\": \"{{password_694}}\",\n  \"device_info\": \"newman\"\n}"
-                }
-              },
-              "response": []
-            }
-          ]
-        },
-        {
           "name": "Refresh token reuse alerts (MAIR-776)",
           "item": [
             {
@@ -52108,9 +48989,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/reset_password",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -52122,53 +49003,6 @@
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"token\": \"{{mair_776_invitation}}\",\n  \"new_password\": \"Chosen!Pass456\",\n  \"device_info\": \"newman-776\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-776 A refresh with a device description that is too long answers 400",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 400', () => pm.response.to.have.status(400));",
-                      "pm.test('The field is named', () => pm.expect(pm.response.text()).to.include('device_info'));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "sessions",
-                    "refresh"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"refresh_token\": \"{{mair_776_r1}}\",\n  \"device_info\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -52208,9 +49042,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
+                  "raw": "{{authBaseUrl}}/api/v1/sessions/refresh",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -52255,9 +49089,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
+                  "raw": "{{authBaseUrl}}/api/v1/sessions/refresh",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -52347,9 +49181,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
+                  "raw": "{{authBaseUrl}}/api/v1/sessions/refresh",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -52404,9 +49238,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
+                  "raw": "{{authBaseUrl}}/api/v1/sessions/refresh",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -52418,53 +49252,6 @@
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"refresh_token\": \"{{mair_776_r1}}\",\n  \"device_info\": \"newman-776-thief\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-776 The whole session is closed: the current refresh token is refused",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test('Status is 401', () => pm.response.to.have.status(401));",
-                      "pm.test('Same plain-text answer as an unknown token', () => pm.expect(pm.response.text()).to.eql('Session not found'));"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/sessions/refresh",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "sessions",
-                    "refresh"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"refresh_token\": \"{{mair_776_r3}}\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -52592,9 +49379,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -52857,9 +49644,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/reset_password",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -53316,9 +50103,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -53734,9 +50521,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -53751,777 +50538,6 @@
                 }
               },
               "response": []
-            }
-          ]
-        },
-        {
-          "name": "Passkey enrolment at the first sign-in (MAIR-810)",
-          "description": "The public enrolment routes of an agent the policy obliges to set up a second factor: `POST /api/v1/auth/passkey/setup/options` and `POST /api/v1/auth/passkey/setup`, with the enrolment token of `2fa_setup_required`. The success of `setup` needs a real authenticator (coverage exception).",
-          "item": [
-            {
-              "name": "MAIR-810 Create the account of the passkey enrolment journey",
-              "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.environment.set('pke_email', `newman.passkey.setup.${Date.now()}@mairie360.test`);"
-                    ]
-                  }
-                },
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 201\", function () {",
-                      "    pm.response.to.have.status(201);",
-                      "});",
-                      "pm.environment.set('pke_user_id', pm.response.json().id);"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  },
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt_admin}}",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/admin/users/",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "admin",
-                    "users",
-                    ""
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"first_name\": \"Paula\",\n  \"last_name\": \"Enrolment\",\n  \"email\": \"{{pke_email}}\",\n  \"password\": \"{{test_user_password}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 An administrator ends its first connection with a password",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 204\", function () {",
-                      "    pm.response.to.have.status(204);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "PATCH",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  },
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt_admin}}",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/admin/users/{{pke_user_id}}/password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "admin",
-                    "users",
-                    "{{pke_user_id}}",
-                    "password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"new_password\": \"{{test_user_new_password}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 The second factor becomes mandatory, without passkeys",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test('Mandatory, passkeys refused', () => { const body = pm.response.json(); pm.expect(body.required).to.eql(true); pm.expect(body.passkey_allowed).to.eql(false); });"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "PUT",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  },
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt_admin}}",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/admin/two-factor-policy",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "admin",
-                    "two-factor-policy"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"required\": true,\n  \"totp_allowed\": true,\n  \"passkey_allowed\": false,\n  \"backup_codes_allowed\": true\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 The password login asks for the enrolment",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 202\", function () {",
-                      "    pm.response.to.have.status(202);",
-                      "});",
-                      "const body = pm.response.json();",
-                      "pm.test('The enrolment is announced', () => { pm.expect(body.status).to.eql('2fa_setup_required'); pm.expect(body.token).to.be.a('string').and.not.empty; });",
-                      "pm.environment.set('pke_setup_token', body.token);"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/login",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "login"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{pke_email}}\",\n  \"password\": \"{{test_user_new_password}}\",\n  \"device_info\": \"newman\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 The passkey enrolment challenge is refused while passkeys are not accepted",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 403\", function () {",
-                      "    pm.response.to.have.status(403);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey/setup/options",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey",
-                    "setup",
-                    "options"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{pke_setup_token}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 The passkey enrolment answer is refused while passkeys are not accepted",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 403\", function () {",
-                      "    pm.response.to.have.status(403);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey/setup",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey",
-                    "setup"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{pke_setup_token}}\",\n  \"label\": \"Portable\",\n  \"credential\": {\n    \"id\": \"AAAA\",\n    \"rawId\": \"AAAA\",\n    \"type\": \"public-key\",\n    \"response\": {\n      \"attestationObject\": \"AAAA\",\n      \"clientDataJSON\": \"AAAA\"\n    },\n    \"extensions\": {}\n  }\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 The administrator accepts passkeys for the mandatory enrolment",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test('Passkeys are accepted', () => { pm.expect(pm.response.json().passkey_allowed).to.eql(true); });"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "PUT",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  },
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt_admin}}",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/admin/two-factor-policy",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "admin",
-                    "two-factor-policy"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"required\": true,\n  \"totp_allowed\": true,\n  \"passkey_allowed\": true,\n  \"backup_codes_allowed\": true\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 The enrolment challenge with a malformed body is rejected",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey/setup/options",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey",
-                    "setup",
-                    "options"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 The enrolment challenge with an unknown token answers 401",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey/setup/options",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey",
-                    "setup",
-                    "options"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"unknown-token\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 The enrolment token gets the registration challenge",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test('The challenge names the account and requires user verification', () => {",
-                      "    const options = pm.response.json().options.publicKey;",
-                      "    pm.expect(options.challenge).to.be.a('string').and.not.empty;",
-                      "    pm.expect(options.user.name).to.eql(pm.environment.get('pke_email'));",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey/setup/options",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey",
-                    "setup",
-                    "options"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{pke_setup_token}}\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 The enrolment answer with a malformed body is rejected",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey/setup",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey",
-                    "setup"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 The enrolment answer with an unknown token answers 401",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 401\", function () {",
-                      "    pm.response.to.have.status(401);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey/setup",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey",
-                    "setup"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"unknown-token\",\n  \"label\": \"Portable\",\n  \"credential\": {\n    \"id\": \"AAAA\",\n    \"rawId\": \"AAAA\",\n    \"type\": \"public-key\",\n    \"response\": {\n      \"attestationObject\": \"AAAA\",\n      \"clientDataJSON\": \"AAAA\"\n    },\n    \"extensions\": {}\n  }\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 A forged enrolment answer is refused and opens no session",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
-                      "});",
-                      "pm.test('No JWT', () => { pm.expect(pm.response.headers.has('Authorization')).to.eql(false); });"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "POST",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/passkey/setup",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "auth",
-                    "passkey",
-                    "setup"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"token\": \"{{pke_setup_token}}\",\n  \"label\": \"Portable\",\n  \"credential\": {\n    \"id\": \"AAAA\",\n    \"rawId\": \"AAAA\",\n    \"type\": \"public-key\",\n    \"response\": {\n      \"attestationObject\": \"AAAA\",\n      \"clientDataJSON\": \"AAAA\"\n    },\n    \"extensions\": {}\n  }\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 Cleanup: the second factor is optional again, without passkeys",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test('Optional again', () => { pm.expect(pm.response.json().required).to.eql(false); });"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "PUT",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  },
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt_admin}}",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/admin/two-factor-policy",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "admin",
-                    "two-factor-policy"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"required\": false,\n  \"totp_allowed\": true,\n  \"passkey_allowed\": false,\n  \"backup_codes_allowed\": true\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "name": "MAIR-810 Cleanup: archive the account of the passkey enrolment journey",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 204\", function () {",
-                      "    pm.response.to.have.status(204);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "DELETE",
-                "header": [
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json",
-                    "type": "text"
-                  },
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt_admin}}",
-                    "type": "text"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/admin/users/{{pke_user_id}}/",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "admin",
-                    "users",
-                    "{{pke_user_id}}",
-                    ""
-                  ]
-                }
-              }
             }
           ]
         },
@@ -54936,9 +50952,9 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/auth/reset_password",
+                  "raw": "{{authBaseUrl}}/api/v1/auth/reset_password",
                   "host": [
-                    "{{baseUrl}}"
+                    "{{authBaseUrl}}"
                   ],
                   "path": [
                     "api",
@@ -55649,7 +51665,7 @@
     },
     {
       "key": "openapi_coverage_exceptions",
-      "value": "{\n  \"PATCH /api/v1/events/{event_id}/validation 409\": \"Unreachable on purpose: the access check locks the event row in the decision's transaction, so a concurrent decision waits and gets 403 (tests/endpoints/validation.rs::a_decision_is_taken_once)\",\n  \"GET /api/v1/chats/ws 2xx\": \"newman cannot open a WebSocket: the 101 upgrade and the frames are tested in tests/endpoints/mair_657_websocket.rs (MAIR-657), by tests/websocket/journey.mjs and by the k6 stream scenario\",\n  \"GET /api/v1/chats/ws 404\": \"the stack has no token of an unknown or archived account: the 404 of every secured operation, this one included, is tested by tests/endpoints/token_refusals.rs (every_secured_operation_refuses_an_unknown_or_archived_account)\",\n  \"GET /api/v1/user/ 403\": \"Only with DIRECTORY_GUEST_ACCESS=none, not the stack's setting: tests/endpoints/access_matrix.rs (GuestAccessClosed)\",\n  \"GET /api/v1/user/{id}/ 403\": \"Only with DIRECTORY_GUEST_ACCESS=none, not the stack's setting: tests/endpoints/access_matrix.rs (GuestAccessClosed)\",\n  \"POST /api/v1/auth/2fa/setup 409\": \"Needs an enrolment token of an account that got a factor meanwhile: tests/endpoints/second_factor.rs (mair_808_setup_refused_when_the_factor_got_active)\",\n  \"POST /api/v1/auth/passkey 2xx\": \"Needs a signature of a real authenticator, the Postman sandbox cannot produce one: tests/endpoints/passkeys.rs (mair_810_register_sign_in_and_delete_a_passkey)\",\n  \"POST /api/v1/auth/passkey 403\": \"Checked after the passkey is identified, which needs a real authenticator: tests/endpoints/passkeys.rs (mair_810_sign_in_is_refused_once_the_policy_stops_allowing_passkeys)\",\n  \"POST /api/v1/user/me/passkeys/ 2xx\": \"Needs a registration answer of a real authenticator: tests/endpoints/passkeys.rs (mair_810_register_sign_in_and_delete_a_passkey)\",\n  \"POST /api/v1/user/me/passkeys/ 403\": \"Same refusal as the challenge's, reached before the answer is read: tests/endpoints/passkeys.rs (mair_810_the_policy_gates_passkeys_and_the_administrator_may_allow_them)\",\n  \"POST /api/v1/user/me/passkeys/ 409\": \"Needs the same credential registered twice, which the authenticator refuses through excludeCredentials: tests/database (user_passkeys unique credential_id)\",\n  \"DELETE /api/v1/user/me/passkeys/{id}/ 2xx\": \"Needs a registered passkey: tests/endpoints/passkeys.rs (mair_810_register_sign_in_and_delete_a_passkey)\",\n  \"PATCH /api/v1/user/me/passkeys/{id}/ 2xx\": \"Needs a registered passkey, which needs a real authenticator: tests/endpoints/passkeys.rs (mair_811_rename_a_passkey)\",\n  \"POST /api/v1/auth/passkey/setup 2xx\": \"Needs a registration answer of a real authenticator: tests/endpoints/passkeys.rs (mair_810_the_enrolment_token_registers_a_passkey_and_opens_the_session)\",\n  \"POST /api/v1/auth/passkey/setup/options 409\": \"Needs the enrolment token of an account that got a factor meanwhile: tests/endpoints/passkeys.rs (mair_810_a_token_of_an_archived_or_already_protected_account_enrols_nothing)\",\n  \"POST /api/v1/auth/passkey/setup 409\": \"Same check as the challenge's (ensure_can_enrol), or the same credential registered twice, which needs a real authenticator: tests/endpoints/passkeys.rs (mair_810_a_token_of_an_archived_or_already_protected_account_enrols_nothing)\"\n}",
+      "value": "{\n  \"PATCH /api/v1/events/{event_id}/validation 409\": \"Unreachable on purpose: the access check locks the event row in the decision's transaction, so a concurrent decision waits and gets 403 (tests/endpoints/validation.rs::a_decision_is_taken_once)\",\n  \"GET /api/v1/chats/ws 2xx\": \"newman cannot open a WebSocket: the 101 upgrade and the frames are tested in tests/endpoints/mair_657_websocket.rs (MAIR-657), by tests/websocket/journey.mjs and by the k6 stream scenario\",\n  \"GET /api/v1/chats/ws 404\": \"the stack has no token of an unknown or archived account: the 404 of every secured operation, this one included, is tested by tests/endpoints/token_refusals.rs (every_secured_operation_refuses_an_unknown_or_archived_account)\",\n  \"GET /api/v1/user/ 403\": \"Only with DIRECTORY_GUEST_ACCESS=none, not the stack's setting: tests/endpoints/access_matrix.rs (GuestAccessClosed)\",\n  \"GET /api/v1/user/{id}/ 403\": \"Only with DIRECTORY_GUEST_ACCESS=none, not the stack's setting: tests/endpoints/access_matrix.rs (GuestAccessClosed)\",\n  \"POST /api/v1/user/me/passkeys/ 2xx\": \"Needs a registration answer of a real authenticator: tests/endpoints/passkeys.rs (mair_810_register_sign_in_and_delete_a_passkey)\",\n  \"POST /api/v1/user/me/passkeys/ 403\": \"Same refusal as the challenge's, reached before the answer is read: tests/endpoints/passkeys.rs (mair_810_the_policy_gates_passkeys_and_the_administrator_may_allow_them)\",\n  \"POST /api/v1/user/me/passkeys/ 409\": \"Needs the same credential registered twice, which the authenticator refuses through excludeCredentials: tests/database (user_passkeys unique credential_id)\",\n  \"DELETE /api/v1/user/me/passkeys/{id}/ 2xx\": \"Needs a registered passkey: tests/endpoints/passkeys.rs (mair_810_register_sign_in_and_delete_a_passkey)\",\n  \"PATCH /api/v1/user/me/passkeys/{id}/ 2xx\": \"Needs a registered passkey, which needs a real authenticator: tests/endpoints/passkeys.rs (mair_811_rename_a_passkey)\"\n}",
       "type": "string"
     }
   ]

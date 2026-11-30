@@ -1,7 +1,8 @@
-# The Core module of the Mairie 360 API: users, sessions and authentication (session JWTs, second
-# factor, passkeys), roles, groups and resource access, and their administration.
-# A library plus the `invite_passwordless` operations binary: the server crate at the root of the
-# workspace builds `CoreModule`, mounts `endpoints::mount` and merges `endpoints::swagger::ApiDoc`.
+# The Core module of the Mairie 360 API: accounts, their sessions and their security settings
+# (second factor, passkeys), roles, groups and resource access, and their administration. Signing
+# in belongs to the authentication API.
+# A library: the server crate at the root of the workspace builds `CoreModule`, mounts
+# `endpoints::mount` and merges `endpoints::swagger::ApiDoc`.
 [package]
 name = "core_api"
 version = "0.1.0"
@@ -19,12 +20,13 @@ data-encoding = "2.9"
 futures-util = "0.3"
 hmac = "0.13"
 ipnet = "2.12"
-jsonwebtoken = { version = "11.0.0", default-features = false, features = ["rust_crypto"] }
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 lettre = { version = "0.11", default-features = false }
-mairie360_api_lib = { version = "6.0.0", features = ["otel", "tracing-actix"] }
+mairie360_api_lib = { version = "7.0.0", features = ["otel", "tracing-actix"] }
 percent-encoding = "2.3"
 phonenumber = "0.3.10"
 rand = "0.10"
+reqwest = { version = "0.13.4", features = ["json"] }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_cbor_2 = "0.13"
 serde_json = "1.0.140"
@@ -41,7 +43,7 @@ uuid = { version = "1.0", features = ["v4", "v5", "serde"] }
 webauthn-rs = { version = "0.6.2", features = ["danger-allow-state-serialisation", "preview-features"] }
 
 [dev-dependencies]
-mairie360_api_lib = { version = "6.0.0", features = ["test-utils"] }
+mairie360_api_lib = { version = "7.0.0", features = ["test-utils"] }
 redis = "1.0.3"
 testcontainers = "0.28.0"
 serial_test = "4.0.0"

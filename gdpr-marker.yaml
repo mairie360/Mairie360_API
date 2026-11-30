@@ -7,12 +7,16 @@
 # A log describes an error by its type and context, never by the value it received.
 version: 1
 target: http://mairie360:3000
+# The authentication API of the stack: it serves `/api/v1/auth/*`, so the marker signs in there
+# (`target: auth` on the step) before acting on this API with its session.
+targets:
+  auth: http://auth:3000
 wait: /ready
 # The admin JWT of the stack (sub=1, the Admin seeded by liquibase), the one the ZAP scan uses.
 env: [ADMIN_JWT]
 ignore:
   - service: fake-resend
-    reason: e-mail sink of the stack, it receives the marker's e-mails (forgot password) by design
+    reason: e-mail sink of the stack, it receives the e-mails addressed to the marker by design
 steps:
   - name: create a project naming the marker
     request:
@@ -369,23 +373,19 @@ steps:
       method: GET
       path: "/api/v1/admin/users/{{user_id}}/"
       headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
-  - name: log in with a wrong password (deliberate error)
-    request: {method: POST, path: /api/v1/auth/login, json: {email: "{{marker.email}}", password: "x{{marker.password}}", device_info: "gdpr marker"}}
-    expect: [401]
-  - name: log in with an unknown e-mail (deliberate error)
-    request: {method: POST, path: /api/v1/auth/login, json: {email: "x{{marker.email}}", password: "{{marker.password}}", device_info: "gdpr marker"}}
-    expect: [401]
-  - name: first login, password change required
+  # The sign-in itself belongs to the authentication API (its own marker journey plays its
+  # deliberate errors): only the steps that open the marker's session are played here.
+  - name: first login, password change required (authentication API)
+    target: auth
     request: {method: POST, path: /api/v1/auth/login, json: {email: "{{marker.email}}", password: "{{marker.password}}", device_info: "gdpr marker"}}
     expect: [412]
     capture:
       first_connection_token: {from: body.token, sensitive: true}
-  - name: change the password with a too short one (deliberate error)
-    request: {method: POST, path: /api/v1/auth/force_change_password, json: {token: "{{first_connection_token}}", new_password: "Mk1!"}}
-    expect: [400]
-  - name: change the password at first connection
+  - name: change the password at first connection (authentication API)
+    target: auth
     request: {method: POST, path: /api/v1/auth/force_change_password, json: {token: "{{first_connection_token}}", new_password: "{{marker.password}}2"}}
-  - name: log in
+  - name: log in (authentication API)
+    target: auth
     request: {method: POST, path: /api/v1/auth/login, json: {email: "{{marker.email}}", password: "{{marker.password}}2", device_info: "gdpr marker"}}
     capture:
       authorization: {from: header.authorization, sensitive: true}
@@ -413,13 +413,6 @@ steps:
       path: "/api/v1/admin/users/{{user_id}}/"
       headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
       json: {first_name: "{{marker.first_name}}", phone_number: "{{marker.phone}}", phone_country: FR}
-  - name: ask for a password reset e-mail
-    request: {method: POST, path: /api/v1/auth/forgot_password, json: {email: "{{marker.email}}"}}
-  - name: ask for a password reset for an unknown e-mail
-    request: {method: POST, path: /api/v1/auth/forgot_password, json: {email: "y{{marker.email}}"}}
-  - name: reset the password with a wrong token (deliberate error)
-    request: {method: POST, path: /api/v1/auth/reset_password, json: {token: "00000000-0000-4000-8000-000000000000", new_password: "{{marker.password}}3", device_info: "gdpr marker"}}
-    expect: [401]
   - name: log out
     request: {method: POST, path: /api/v1/sessions/logout, headers: {Authorization: "{{authorization}}"}}
     expect: [204]
@@ -428,6 +421,3 @@ steps:
       method: DELETE
       path: "/api/v1/admin/users/{{user_id}}/"
       headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
-  - name: log in to the archived account (deliberate error)
-    request: {method: POST, path: /api/v1/auth/login, json: {email: "{{marker.email}}", password: "{{marker.password}}2", device_info: "gdpr marker"}}
-    expect: [401]

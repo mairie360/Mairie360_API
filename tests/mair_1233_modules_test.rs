@@ -1,7 +1,8 @@
-//! MAIR-1233: the former APIs are modules of one server. Each module is mounted under `/api/v1`
-//! with a state of its own (the Postgres role its API had), and the OpenAPI document of the server
-//! is the merge of the modules' documents.
+//! MAIR-1233: the former APIs are modules of one server, mounted under `/api/v1`, and the OpenAPI
+//! document of the server is the merge of the modules' documents. MAIR-1239: the whole server
+//! connects to Postgres as one role, `mairie360_api`.
 
+#[allow(dead_code)]
 mod common;
 #[allow(dead_code)]
 mod session_tokens;
@@ -15,7 +16,7 @@ use mairie360_api_lib::state::AppState;
 use mairie360_api_lib::test_setup::queries_setup::{get_shared_db, get_shared_db_as, ADMIN_ID};
 use utoipa::OpenApi;
 
-use common::api_db_url;
+use common::API_DB_ROLE;
 use session_tokens::{core_token, set_jwt_env};
 
 /// Nothing listens on port 1: the tokens carry no session id and the lists read here declare no
@@ -33,7 +34,6 @@ async fn admin_token() -> String {
 
 /// A list of each module, read as the seeded Admin.
 const PROJECTS: &str = "/api/v1/projects/";
-/// Core runs on the state of the server.
 const GROUPS: &str = "/api/v1/groups/";
 const FORMATIONS: &str = "/api/v1/formations/";
 const CHATS: &str = "/api/v1/chats/";
@@ -53,24 +53,28 @@ impl elearning_api::storage::FileStorage for NoStorage {
     }
 }
 
-async fn elearning_as(role: &str) -> elearning_api::ElearningModule {
-    elearning_api::ElearningModule::new(state_as(role).await, std::sync::Arc::new(NoStorage))
-}
+/// Role of the authentication API: it has no grant on a business table.
+const AUTHENTICATION_DB_ROLE: &str = "auth_api";
 
-/// Every module on the role of its former API.
-async fn own_roles() -> ModuleStates {
+/// Every module on one state connected as `role`, like `ModuleStates::from_state` builds them.
+async fn modules_as(role: &str) -> ModuleStates {
+    let state = state_as(role).await;
     ModuleStates {
-        calendar: state_as("calendar_api").await,
-        elearning: elearning_as("elearning_api").await,
-        message: message_api::MessageModule::idle(state_as("message_api").await),
-        project: state_as("project_api").await,
+        calendar: state.clone(),
+        elearning: elearning_api::ElearningModule::new(
+            state.clone(),
+            std::sync::Arc::new(NoStorage),
+        ),
+        message: message_api::MessageModule::idle(state.clone()),
+        project: state,
     }
 }
 
-/// `GET uri` as the seeded Admin, on a server whose own state is Core's role.
-async fn get(uri: &str, modules: Option<ModuleStates>) -> StatusCode {
+/// `GET uri` as the seeded Admin, on a server connected as `role`.
+async fn get(uri: &str, role: &str, modules: Option<ModuleStates>) -> StatusCode {
     set_jwt_env();
-    let server_state = AppState::new(UNREACHABLE_REDIS.to_owned(), api_db_url().await).await;
+    let server_state =
+        AppState::new(UNREACHABLE_REDIS.to_owned(), get_shared_db_as(role).await).await;
     let token = admin_token().await;
     let scope = web::scope("/api").wrap(JwtMiddleware);
     let scope = match modules {
@@ -93,60 +97,42 @@ async fn get(uri: &str, modules: Option<ModuleStates>) -> StatusCode {
     }
 }
 
-/// Each module answers on its own pool: the role of the server (`core_api`) has no grant on
-/// `projects` nor on the events, the roles of the modules have.
+/// One role serves every module: a list of each one answers on the single pool.
 #[actix_web::test]
-async fn mair_1233_a_module_runs_its_queries_as_its_own_role() {
-    assert_eq!(get(PROJECTS, Some(own_roles().await)).await, StatusCode::OK);
-    assert_eq!(get(CALENDAR, Some(own_roles().await)).await, StatusCode::OK);
-    assert_eq!(get(CHATS, Some(own_roles().await)).await, StatusCode::OK);
-    assert_eq!(get(GROUPS, Some(own_roles().await)).await, StatusCode::OK);
-    assert_eq!(
-        get(FORMATIONS, Some(own_roles().await)).await,
-        StatusCode::OK
-    );
+async fn mair_1239_every_module_answers_as_the_single_role_of_the_api() {
+    for uri in [PROJECTS, CALENDAR, CHATS, GROUPS, FORMATIONS] {
+        let modules = modules_as(API_DB_ROLE).await;
+        assert_eq!(
+            get(uri, API_DB_ROLE, Some(modules)).await,
+            StatusCode::OK,
+            "{uri}"
+        );
+    }
 }
 
-/// Without a state of its own a module would run as the server's role, which Postgres refuses:
-/// the grants of a module do not leak to the others through a shared pool.
+/// A module mounted without a state of its own reads the state of the server, on the same role.
+/// The list of the chats too: while the modules had a role each, the role of the server was
+/// refused the chat tables and that list answered `500` without the state of its module.
 #[actix_web::test]
-async fn mair_1233_a_module_on_the_role_of_the_server_is_refused_by_postgres() {
-    assert_eq!(get(PROJECTS, None).await, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(get(CALENDAR, None).await, StatusCode::INTERNAL_SERVER_ERROR);
+async fn mair_1239_a_module_without_a_state_of_its_own_runs_on_the_server_state() {
+    for uri in [PROJECTS, CALENDAR, CHATS] {
+        assert_eq!(get(uri, API_DB_ROLE, None).await, StatusCode::OK, "{uri}");
+    }
 }
 
-/// The Message module also needs its realtime state: without the module's states its handlers find
-/// none in the application and answer `500`, they never fall back on another module's.
+/// The business tables are closed to the role of the authentication API: a server connected with
+/// it still checks the token (the account check is granted to every role) and Postgres then
+/// refuses the query of every module.
 #[actix_web::test]
-async fn mair_1233_the_message_module_needs_its_own_states() {
-    assert_eq!(get(CHATS, None).await, StatusCode::INTERNAL_SERVER_ERROR);
-}
-
-/// A module given the role of another module is refused the same way.
-#[actix_web::test]
-async fn mair_1233_a_module_on_the_role_of_another_is_refused_by_postgres() {
-    let swapped = ModuleStates {
-        calendar: state_as("project_api").await,
-        elearning: elearning_as("calendar_api").await,
-        message: message_api::MessageModule::idle(state_as("elearning_api").await),
-        project: state_as("message_api").await,
-    };
-    assert_eq!(
-        get(PROJECTS, Some(swapped.clone())).await,
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
-    assert_eq!(
-        get(FORMATIONS, Some(swapped.clone())).await,
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
-    assert_eq!(
-        get(CHATS, Some(swapped.clone())).await,
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
-    assert_eq!(
-        get(CALENDAR, Some(swapped)).await,
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
+async fn mair_1239_the_role_of_the_authentication_api_is_refused_the_business_modules() {
+    for uri in [PROJECTS, CALENDAR, CHATS, GROUPS, FORMATIONS] {
+        let modules = modules_as(AUTHENTICATION_DB_ROLE).await;
+        assert_eq!(
+            get(uri, AUTHENTICATION_DB_ROLE, Some(modules)).await,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{uri}"
+        );
+    }
 }
 
 fn spec() -> serde_json::Value {
@@ -286,7 +272,8 @@ async fn global_search(
     bearer: bool,
 ) -> (StatusCode, serde_json::Value) {
     set_jwt_env();
-    let server_state = AppState::new(UNREACHABLE_REDIS.to_owned(), api_db_url().await).await;
+    let server_state =
+        AppState::new(UNREACHABLE_REDIS.to_owned(), common::api_db_url().await).await;
     let token = admin_token().await;
     let app = test::init_service(
         App::new()
@@ -316,11 +303,11 @@ async fn global_search(
     }
 }
 
-/// The global search asks every module, each on its own role, and answers one list of the shared
-/// shape, bounded by `limit`.
+/// The global search asks every module, on the single role of the API, and answers one list of the
+/// shared shape, bounded by `limit`.
 #[actix_web::test]
 async fn mair_1233_the_global_search_merges_every_module() {
-    let (status, body) = global_search("?q=te&limit=20", own_roles().await, true).await;
+    let (status, body) = global_search("?q=te&limit=20", modules_as(API_DB_ROLE).await, true).await;
     assert_eq!(status, StatusCode::OK);
     let items = body["items"].as_array().expect("items");
     assert!(items.len() <= 20);
@@ -330,7 +317,7 @@ async fn mair_1233_the_global_search_merges_every_module() {
         }
     }
 
-    let (status, body) = global_search("?q=te&limit=1", own_roles().await, true).await;
+    let (status, body) = global_search("?q=te&limit=1", modules_as(API_DB_ROLE).await, true).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body["items"].as_array().expect("items").len() <= 1);
 }
@@ -339,10 +326,10 @@ async fn mair_1233_the_global_search_merges_every_module() {
 #[actix_web::test]
 async fn mair_1233_the_global_search_refuses_a_bad_query_and_a_missing_token() {
     for query in ["", "?q=a", "?q=ecole&limit=21", "?q=ecole&limit=many"] {
-        let (status, _) = global_search(query, own_roles().await, true).await;
+        let (status, _) = global_search(query, modules_as(API_DB_ROLE).await, true).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
     }
-    let (status, _) = global_search("?q=ecole", own_roles().await, false).await;
+    let (status, _) = global_search("?q=ecole", modules_as(API_DB_ROLE).await, false).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
@@ -350,12 +337,12 @@ async fn mair_1233_the_global_search_refuses_a_bad_query_and_a_missing_token() {
 /// answer and the failing module is named: the list is partial, and says so.
 #[actix_web::test]
 async fn mair_1233_the_global_search_names_a_module_that_cannot_search() {
-    let (status, body) = global_search("?q=te&limit=20", own_roles().await, true).await;
+    let (status, body) = global_search("?q=te&limit=20", modules_as(API_DB_ROLE).await, true).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["failed_modules"], serde_json::json!([]));
 
-    let mut modules = own_roles().await;
-    modules.project = state_as("calendar_api").await;
+    let mut modules = modules_as(API_DB_ROLE).await;
+    modules.project = state_as(AUTHENTICATION_DB_ROLE).await;
     let (status, body) = global_search("?q=te&limit=20", modules, true).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["failed_modules"], serde_json::json!(["project"]));

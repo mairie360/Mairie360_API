@@ -1,9 +1,6 @@
-use crate::common::{get_pool, get_pool_for, get_raw_pool};
-use core_api::database::auth::login::{LoginUserQueryResultView, LoginUserQueryView};
+use crate::common::{get_pool_for, get_raw_pool};
 use core_api::database::auth::register::RegisterUserQueryView;
-use mairie360_api_lib::database::error::DbError;
 use mairie360_api_lib::database::query_views::DoesUserExistByIdQueryView;
-use mairie360_api_lib::error::ApiLibError;
 use mairie360_api_lib::test_setup::isolated::isolated_db;
 use mairie360_api_lib::test_setup::queries_setup::seed_password_hash;
 use sqlx::PgPool;
@@ -22,25 +19,6 @@ async fn sync_user_sequence(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query(sync_query).execute(pool).await?;
 
     Ok(())
-}
-
-#[tokio::test]
-async fn test_injection_login_email() {
-    let pool = get_pool().await;
-
-    let malicious_email = "' OR 1=1 --";
-
-    let result: Result<LoginUserQueryResultView, _> = pool
-        .fetch_one(&LoginUserQueryView::new(
-            malicious_email.to_string(),
-            "any_password".to_string(),
-        ))
-        .await;
-
-    assert!(matches!(
-        result,
-        Err(ApiLibError::Database(DbError::NotFound))
-    ));
 }
 
 #[tokio::test]

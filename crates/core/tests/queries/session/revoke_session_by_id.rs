@@ -1,7 +1,5 @@
-use core_api::database::sessions::{
-    create_session::CreateSessionQueryView, get_session_by_token::GetSessionByTokenQueryView,
-    revoke_session_by_id::RevokeSessionByIdQueryView, Session,
-};
+use crate::common::sessions::CreateSessionQueryView;
+use core_api::database::sessions::revoke_session_by_id::RevokeSessionByIdQueryView;
 use mairie360_api_lib::{database::query_views::IsSessionTokenValidQueryView, error::ApiLibError};
 
 use crate::common::get_pool;
@@ -11,21 +9,17 @@ async fn test_revoke_session_with_id() {
     let pool = get_pool().await;
 
     // Create a session
-    let _ = pool
-        .execute(CreateSessionQueryView::new(
-            1,
-            "test_revoke_session_with_id",
-            "any_device",
-            std::net::IpAddr::from([0, 0, 0, 0]),
-        ))
-        .await;
-
-    let session: Session = pool
-        .fetch_one(&GetSessionByTokenQueryView::new(
-            "test_revoke_session_with_id".to_string(),
-        ))
-        .await
-        .unwrap();
+    let session_id = uuid::Uuid::new_v4();
+    CreateSessionQueryView::with_id(
+        session_id,
+        1,
+        "test_revoke_session_with_id",
+        "any_device",
+        std::net::IpAddr::from([0, 0, 0, 0]),
+    )
+    .open()
+    .await
+    .unwrap();
 
     let is_valid: bool = pool
         .fetch_scalar(&IsSessionTokenValidQueryView::new(
@@ -37,8 +31,6 @@ async fn test_revoke_session_with_id() {
         .unwrap();
 
     assert!(is_valid);
-
-    let session_id = *session.id();
 
     let view = RevokeSessionByIdQueryView::new(1, session_id);
     println!("{view}");

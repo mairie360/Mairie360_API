@@ -4,13 +4,11 @@ use std::fmt::Display;
 
 /// Archives a user (users are never hard-deleted).
 ///
-/// `v_users_active` has an `INSTEAD OF DELETE` trigger that sets `is_archived = TRUE` /
-/// `status = 'archived'`. The
-/// `fn_check_can_delete_user` trigger aborts it with a `restrict_violation` (SQLSTATE `23001`) when
-/// the user still owns groups, events or projects.
+/// Sets `is_archived = TRUE` / `status = 'archived'` on the row: the role of this API holds no
+/// `DELETE`, on `users` or on its views. The `fn_check_can_delete_user` trigger aborts it with a
+/// `restrict_violation` (SQLSTATE `23001`) when the user still owns groups, events or projects.
 ///
-/// The trigger returns `NULL`, so the statement reports no affected row even on success: check
-/// the user with [`IsUserActiveQueryView`] first.
+/// Check the user with [`IsUserActiveQueryView`] first: an account already archived is left as is.
 #[derive(serde::Deserialize)]
 pub struct DeleteUserQueryView {
     user_id: u64,
@@ -33,14 +31,14 @@ impl DeleteUserQueryView {
 }
 
 impl ApiRequestDto for DeleteUserQueryView {
-    // `DELETE FROM v_users_active` archives the account (view trigger), which hides it from the
-    // directory: drop its cached pages (MAIR-524).
+    // Archiving hides the account from the directory: drop its cached pages (MAIR-524).
     fn invalidated_read_caches(&self) -> &'static [&'static str] {
         crate::database::users::list_directory::INVALIDATES_DIRECTORY
     }
 
     fn query_sql(&self) -> &'static str {
-        "DELETE FROM v_users_active WHERE id = $1"
+        "UPDATE users SET is_archived = TRUE, status = 'archived' \
+         WHERE id = $1 AND is_archived = FALSE"
     }
 
     fn query_params(&self) -> &[QueryParam] {

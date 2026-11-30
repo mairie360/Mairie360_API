@@ -2,10 +2,10 @@ use crate::common::core_db_url;
 use actix_web::{http::StatusCode, test, web, App};
 use core_api::database::auth::register::RegisterUserQueryView;
 use core_api::database::get_user_id::GetUserIdQueryView;
+use core_api::endpoints::config;
 use core_api::endpoints::v1::user::me::preferences::view::{
     DATE_FORMATS, DENSITIES, FONT_FAMILIES,
 };
-use core_api::endpoints::{config, public_config};
 use mairie360_api_lib::jwt_manager::generate_jwt;
 use mairie360_api_lib::test_setup::queries_setup::seed_password_hash;
 use mairie360_api_lib::{security::JwtMiddleware, state::AppState};
@@ -25,7 +25,6 @@ macro_rules! init_app {
         test::init_service(
             App::new()
                 .app_data($state.clone())
-                .configure(public_config)
                 .service(web::scope("/api").wrap(JwtMiddleware).configure(config)),
         )
         .await

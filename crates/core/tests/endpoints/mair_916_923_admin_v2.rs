@@ -1,12 +1,12 @@
 //! MAIR-916 / MAIR-923 (epic MAIR-824): modules of a role, services of the mairie and the service of
 //! an agent, colour and project count of a group.
 
+use crate::common::sessions::CreateSessionQueryView;
 use crate::common::{core_db_url, get_raw_pool};
 use actix_web::{http::StatusCode, test, web, App};
 use base64::{engine::general_purpose, Engine as _};
-use core_api::database::sessions::create_session::CreateSessionQueryView;
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use core_api::second_factor::SecretCipher;
 use core_api::session_jwt::generate_session_jwt;
 use mairie360_api_lib::test_setup::queries_setup::ADMIN_ID;
@@ -29,7 +29,6 @@ macro_rules! init_app {
             App::new()
                 .app_data($state.clone())
                 .app_data($cipher.clone())
-                .configure(public_config)
                 .service(
                     web::scope("/api")
                         .wrap(actix_web::middleware::from_fn(session_guard))
@@ -97,25 +96,24 @@ async fn create_account(raw: &PgPool) -> (u64, String) {
 }
 
 /// Opens a session for `user_id` as the login does; returns `(session id, Authorization header)`.
-async fn open_session(state: &AppState, user_id: u64) -> (Uuid, (&'static str, String)) {
+async fn open_session(user_id: u64) -> (Uuid, (&'static str, String)) {
     let session_id = Uuid::new_v4();
-    state
-        .get_smart_db()
-        .execute(CreateSessionQueryView::with_id(
-            session_id,
-            user_id,
-            &core_api::refresh_token::hash(&format!("mair923_{}", Uuid::new_v4())),
-            "Firefox 140 sur Linux",
-            std::net::IpAddr::from([203, 0, 113, 24]),
-        ))
-        .await
-        .unwrap();
+    CreateSessionQueryView::with_id(
+        session_id,
+        user_id,
+        &core_api::refresh_token::hash(&format!("mair923_{}", Uuid::new_v4())),
+        "Firefox 140 sur Linux",
+        std::net::IpAddr::from([203, 0, 113, 24]),
+    )
+    .open()
+    .await
+    .unwrap();
     let jwt = generate_session_jwt(user_id, session_id, "").unwrap();
     (session_id, ("Authorization", format!("Bearer {jwt}")))
 }
 
-async fn admin(state: &AppState) -> (&'static str, String) {
-    open_session(state, u64::try_from(*ADMIN_ID.get().unwrap()).unwrap())
+async fn admin() -> (&'static str, String) {
+    open_session(u64::try_from(*ADMIN_ID.get().unwrap()).unwrap())
         .await
         .1
 }
@@ -128,7 +126,7 @@ fn as_admin(req: test::TestRequest, admin: &(&'static str, String)) -> test::Tes
 async fn mair_916_a_role_keeps_its_modules_and_the_admin_role_keeps_the_administration() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let admin = admin(&env.state).await;
+    let admin = admin().await;
     let name = format!("modules-{}", Uuid::new_v4());
 
     let (status, _, text) = call!(
@@ -207,7 +205,7 @@ async fn mair_916_a_role_keeps_its_modules_and_the_admin_role_keeps_the_administ
 async fn mair_923_services_and_the_service_of_an_agent() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let admin = admin(&env.state).await;
+    let admin = admin().await;
     let (user_id, email) = create_account(&env.raw).await;
     let name = format!("Voirie {}", Uuid::new_v4());
 
@@ -339,7 +337,7 @@ async fn mair_923_services_and_the_service_of_an_agent() {
 async fn mair_923_a_group_has_a_colour_of_the_palette_and_counts_its_projects() {
     let env = env().await;
     let app = init_app!(env.state, env.cipher);
-    let admin = admin(&env.state).await;
+    let admin = admin().await;
 
     let (status, created, text) = call!(
         app,

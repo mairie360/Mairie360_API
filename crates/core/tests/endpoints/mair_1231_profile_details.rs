@@ -5,10 +5,10 @@
 
 use crate::common::core_db_url;
 use crate::common::get_raw_pool;
+use crate::common::sessions::CreateSessionQueryView;
 use actix_web::{http::StatusCode, test, web, App};
-use core_api::database::sessions::create_session::CreateSessionQueryView;
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use core_api::rate_limit::RateLimits;
 use core_api::session_jwt::generate_session_jwt;
 use mairie360_api_lib::test_setup::redis_setup::start_redis_container;
@@ -31,7 +31,7 @@ macro_rules! init_app {
             App::new()
                 .app_data($state.clone())
                 .app_data(web::Data::new(RateLimits::default()))
-                .configure(public_config)
+                .app_data(crate::common::password_check::password_check().await)
                 .service(
                     web::scope("/api")
                         .wrap(actix_web::middleware::from_fn(session_guard))
@@ -70,7 +70,7 @@ async fn setup() -> (web::Data<AppState>, PgPool, impl std::any::Any) {
 }
 
 /// A fresh active account with an open session; returns its id and its JWT.
-async fn signed_in_agent(state: &web::Data<AppState>, raw: &PgPool) -> (u64, String) {
+async fn signed_in_agent(raw: &PgPool) -> (u64, String) {
     let id: i32 = sqlx::query(
         "INSERT INTO users (first_name, last_name, email, status, first_connect, is_archived) \
          VALUES ('Paule', 'Profil', $1, 'active', FALSE, FALSE) RETURNING id",
@@ -82,17 +82,16 @@ async fn signed_in_agent(state: &web::Data<AppState>, raw: &PgPool) -> (u64, Str
     .get("id");
     let user_id = u64::try_from(id).unwrap();
     let session_id = Uuid::new_v4();
-    state
-        .get_smart_db()
-        .execute(CreateSessionQueryView::with_id(
-            session_id,
-            user_id,
-            &core_api::refresh_token::hash(&Uuid::new_v4().to_string()),
-            "Firefox on Linux",
-            std::net::IpAddr::from([203, 0, 113, 7]),
-        ))
-        .await
-        .unwrap();
+    CreateSessionQueryView::with_id(
+        session_id,
+        user_id,
+        &core_api::refresh_token::hash(&Uuid::new_v4().to_string()),
+        "Firefox on Linux",
+        std::net::IpAddr::from([203, 0, 113, 7]),
+    )
+    .open()
+    .await
+    .unwrap();
     (
         user_id,
         generate_session_jwt(user_id, session_id, "").unwrap(),
@@ -150,7 +149,7 @@ fn json_of(body: &[u8]) -> Value {
 async fn mair_1231_get_me_returns_the_empty_profile_details() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
-    let (_, jwt) = signed_in_agent(&state, &raw).await;
+    let (_, jwt) = signed_in_agent(&raw).await;
 
     let (status, _, body) = call!(app, get_me(&jwt).to_request());
     assert_eq!(status, StatusCode::OK);
@@ -166,7 +165,7 @@ async fn mair_1231_get_me_returns_the_empty_profile_details() {
 async fn mair_1231_patch_me_sets_and_clears_the_biography_and_the_job_title() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
-    let (_, jwt) = signed_in_agent(&state, &raw).await;
+    let (_, jwt) = signed_in_agent(&raw).await;
 
     let body = json!({
         "biography": "  Agent du service voirie.\nDepuis 2018.  ",
@@ -204,7 +203,7 @@ async fn mair_1231_patch_me_sets_and_clears_the_biography_and_the_job_title() {
 async fn mair_1231_patch_me_refuses_a_too_long_or_control_character_text() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
-    let (_, jwt) = signed_in_agent(&state, &raw).await;
+    let (_, jwt) = signed_in_agent(&raw).await;
 
     for (body, field) in [
         (json!({ "job_title": "a".repeat(101) }), "job_title"),
@@ -227,7 +226,7 @@ async fn mair_1231_patch_me_refuses_a_too_long_or_control_character_text() {
 async fn mair_1231_photo_is_stored_served_and_removed() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
-    let (_, jwt) = signed_in_agent(&state, &raw).await;
+    let (_, jwt) = signed_in_agent(&raw).await;
 
     let (status, _, _) = call!(app, photo(&jwt, "GET").to_request());
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -262,7 +261,7 @@ async fn mair_1231_photo_is_stored_served_and_removed() {
 async fn mair_1231_photo_refuses_other_formats_and_large_images() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
-    let (_, jwt) = signed_in_agent(&state, &raw).await;
+    let (_, jwt) = signed_in_agent(&raw).await;
 
     let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01".to_vec();
     let (status, _, body) = call!(app, put_photo(&jwt, png).to_request());
@@ -301,7 +300,7 @@ async fn mair_1231_photo_routes_need_a_session() {
 async fn mair_1231_get_me_returns_the_service_of_the_agent() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
-    let (user_id, jwt) = signed_in_agent(&state, &raw).await;
+    let (user_id, jwt) = signed_in_agent(&raw).await;
     let name = format!("Voirie {}", &Uuid::new_v4().to_string()[..8]);
     let service: i32 = sqlx::query("INSERT INTO services (name) VALUES ($1) RETURNING id")
         .bind(&name)
@@ -325,7 +324,7 @@ async fn mair_1231_get_me_returns_the_service_of_the_agent() {
 async fn mair_1231_anonymizing_the_agent_clears_its_profile_details() {
     let (state, raw, _redis) = setup().await;
     let app = init_app!(state);
-    let (user_id, jwt) = signed_in_agent(&state, &raw).await;
+    let (user_id, jwt) = signed_in_agent(&raw).await;
     let body = json!({ "biography": "Bio", "job_title": "Chargée de mission" });
     assert_eq!(
         call!(app, patch_me(&jwt, &body).to_request()).0,

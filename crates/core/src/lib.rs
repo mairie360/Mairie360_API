@@ -2,12 +2,12 @@
 // versions of some crates (base64, bitflags, ...); this repo does not control those versions,
 // so this clippy::cargo lint is disabled rather than left failing for good.
 #![allow(clippy::multiple_crate_versions)]
+pub mod auth_client;
 pub mod client_ip;
 pub mod database;
 pub mod email_change;
 pub mod emails;
 pub mod endpoints;
-pub mod invitations;
 pub mod login_alert;
 pub mod passkey_managers;
 pub mod passkeys;
@@ -20,35 +20,35 @@ pub mod refresh_token;
 pub mod request_log;
 pub mod role_modules;
 pub mod second_factor;
-pub mod session_alerts;
 pub mod session_jwt;
 pub mod session_revocation;
 pub mod two_factor;
 
 use actix_web::web;
-use mairie360_api_lib::state::AppState;
 
 /// What the module registers in the application of the single API, next to the `AppState` its
-/// handlers share with the server (both connect as `core_api`): the account e-mails, the per-route
-/// rate limits, the cipher of the second-factor secrets and the passkey configuration.
+/// handlers share with the server: the account e-mails, the password check of the authentication
+/// API, the per-route rate limits, the cipher of the second-factor secrets and the passkey
+/// configuration.
 #[derive(Clone)]
 pub struct CoreModule {
     emails: web::Data<emails::AccountEmails>,
+    password_check: web::Data<auth_client::PasswordCheck>,
     rate_limits: Option<web::Data<rate_limit::RateLimits>>,
     second_factor_cipher: Option<web::Data<second_factor::SecretCipher>>,
     passkeys: Option<web::Data<passkeys::Passkeys>>,
 }
 
 impl CoreModule {
-    /// Reads the configuration of the module (e-mails, `RATE_LIMIT_ENABLED`, `TOTP_ENCRYPTION_KEY`,
-    /// `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_ORIGIN`) and starts the sweep that retries the session
-    /// alerts not sent yet. Call it once, inside the runtime.
+    /// Reads the configuration of the module (e-mails, `AUTH_API_URL` / `INTERNAL_API_TOKEN`,
+    /// `RATE_LIMIT_ENABLED`, `TOTP_ENCRYPTION_KEY`, `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_ORIGIN`). Call
+    /// it once, inside the runtime.
     ///
     /// # Errors
     ///
     /// A message naming the invalid part of the configuration: the API must not start with half
     /// of it.
-    pub fn start(state: &web::Data<AppState>) -> Result<Self, String> {
+    pub fn start() -> Result<Self, String> {
         let emails = web::Data::new(
             emails::AccountEmails::from_env()
                 .map_err(|error| format!("e-mail configuration: {error}"))?,
@@ -59,9 +59,13 @@ impl CoreModule {
         let passkeys = passkeys::Passkeys::from_env()
             .map_err(|error| format!("WebAuthn configuration: {error}"))?
             .map(web::Data::new);
-        session_alerts::spawn_sweeper(state.clone(), emails.clone());
+        let password_check = web::Data::new(
+            auth_client::PasswordCheck::from_env()
+                .map_err(|error| format!("authentication API: {error}"))?,
+        );
         Ok(Self {
             emails,
+            password_check,
             rate_limits: rate_limit::RateLimits::from_env().map(web::Data::new),
             second_factor_cipher,
             passkeys,
@@ -72,6 +76,7 @@ impl CoreModule {
     /// types belong to this module alone, no other module reads them.
     pub fn register(&self, cfg: &mut web::ServiceConfig) {
         cfg.app_data(self.emails.clone());
+        cfg.app_data(self.password_check.clone());
         if let Some(limits) = &self.rate_limits {
             cfg.app_data(limits.clone());
         }

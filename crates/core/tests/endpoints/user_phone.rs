@@ -3,8 +3,8 @@
 
 use crate::common::{core_db_url, get_pool, users::create_user, users::unique_marker};
 use actix_web::{http::StatusCode, test, web, App};
+use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
-use core_api::endpoints::{config, public_config};
 use mairie360_api_lib::jwt_manager::generate_jwt;
 use mairie360_api_lib::{security::JwtMiddleware, state::AppState};
 use serde_json::{json, Value};
@@ -24,7 +24,7 @@ macro_rules! init_app {
         test::init_service(
             App::new()
                 .app_data($state.clone())
-                .configure(public_config)
+                .app_data(crate::common::password_check::password_check().await)
                 .service(
                     web::scope("/api")
                         .wrap(actix_web::middleware::from_fn(session_guard))

@@ -1,4 +1,3 @@
-use crate::database::ids::id_to_sql;
 use actix_web::http::StatusCode;
 use actix_web::{patch, web, HttpResponse, Responder, ResponseError};
 use mairie360_api_lib::database::error::DbError;
@@ -6,14 +5,13 @@ use mairie360_api_lib::error::ApiLibError;
 use mairie360_api_lib::security::AuthenticatedUser;
 use mairie360_api_lib::state::AppState;
 
+use crate::auth_client::PasswordCheck;
 use crate::database::auth::email_in_use::EmailInUseQueryView;
-use crate::database::auth::user_password::{GetUserPasswordQueryView, UserPassword};
 use crate::database::users::get_user_by_id::{GetUserByIdQueryResultView, GetUserByIdQueryView};
 use crate::database::users::patch_user::PatchUserQueryView;
 use crate::database::users::profile_details::PatchProfileDetailsQueryView;
 use crate::email_change;
 use crate::emails::AccountEmails;
-use crate::endpoints::v1::auth::login::endpoint::is_password_valid;
 use crate::endpoints::v1::user::me::patch::view::PatchMeView;
 use crate::endpoints::validation::ValidatedJson;
 use crate::rate_limit::{too_many_requests_response, user_key, RateLimits};
@@ -72,21 +70,18 @@ impl ResponseError for PatchMeError {
 /// Changing the e-mail address requires the current password (MAIR-390). Accounts without a
 /// password cannot change it here.
 async fn check_current_password(
-    state: &AppState,
+    checker: &PasswordCheck,
     user_id: u64,
     password: &str,
 ) -> Result<(), PatchMeError> {
-    let stored: UserPassword = state
-        .get_smart_db()
-        .fetch_one(&GetUserPasswordQueryView::new(user_id))
-        .await
-        .map_err(|e| {
-            tracing::error!("Patch me DB Error: {e}");
-            PatchMeError::DatabaseError
-        })?;
-    match stored.password() {
-        Some(hash) if is_password_valid(id_to_sql(user_id), password, hash).await => Ok(()),
-        _ => Err(PatchMeError::WrongPassword),
+    // The authentication API compares the password with the hash: this API cannot read it.
+    match checker.is_password_of(user_id, password).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(PatchMeError::WrongPassword),
+        Err(e) => {
+            tracing::error!("Patch me: {e}");
+            Err(PatchMeError::DatabaseError)
+        }
     }
 }
 
@@ -149,6 +144,7 @@ async fn request_email_change(
 
 async fn trigger_patch_me(
     state: web::Data<AppState>,
+    checker: &PasswordCheck,
     emails: Option<&AccountEmails>,
     view: PatchMeView,
     user_id: u64,
@@ -170,8 +166,12 @@ async fn trigger_patch_me(
                     PatchMeError::TooManyRequests(refused.retry_after_seconds)
                 })?;
         }
-        check_current_password(&state, user_id, view.current_password().unwrap_or_default())
-            .await?;
+        check_current_password(
+            checker,
+            user_id,
+            view.current_password().unwrap_or_default(),
+        )
+        .await?;
     }
     let phone = view
         .phone_change()
@@ -306,6 +306,7 @@ async fn trigger_patch_me(
 #[patch("/")]
 pub async fn patch_me(
     state: web::Data<AppState>,
+    checker: web::Data<PasswordCheck>,
     view: ValidatedJson<PatchMeView>,
     auth_user: AuthenticatedUser,
     limits: Option<web::Data<RateLimits>>,
@@ -313,6 +314,7 @@ pub async fn patch_me(
 ) -> Result<impl Responder, PatchMeError> {
     trigger_patch_me(
         state,
+        &checker,
         emails.as_ref().map(web::Data::get_ref),
         view.into_inner(),
         auth_user.id,

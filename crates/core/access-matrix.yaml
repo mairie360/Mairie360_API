@@ -30,24 +30,9 @@ api: core
 roles: [Admin, Maire, Responsable, User, Guest]
 
 operations:
-  # --- Probes and authentication: no session ---
+  # --- Probes: no session ---
   GET /health: {access: public}
   GET /ready: {access: public}
-  POST /api/v1/auth/login: {access: public, token: true, note: "a protected account gets a login token instead of a session (MAIR-805)"}
-  POST /api/v1/auth/login/2fa: {access: public, token: true, note: "needs the login token of the second step and a valid code (MAIR-805)"}
-  POST /api/v1/auth/2fa/setup: {access: public, token: true, note: "needs the enrolment token of a login that answered 2fa_setup_required; returns the TOTP secret of the pending enrolment (MAIR-808)"}
-  POST /api/v1/auth/2fa/confirm: {access: public, token: true, note: "needs the enrolment token and a valid first code; opens the session and returns the backup codes, shown once (MAIR-808)"}
-  POST /api/v1/auth/passkey/options: {access: public, note: "challenge of a discoverable passkey sign-in, no account is named (MAIR-810)"}
-  POST /api/v1/auth/passkey: {access: public, token: true, note: "needs the single-use challenge and a passkey signature; opens the session, one 401 for every refusal (MAIR-810)"}
-  POST /api/v1/auth/passkey/setup/options: {access: public, token: true, note: "needs the enrolment token; starts the registration of a passkey, 403 when the policy refuses passkeys (MAIR-810)"}
-  POST /api/v1/auth/passkey/setup: {access: public, token: true, note: "needs the enrolment token and a passkey registration answer; opens the session, no backup codes (MAIR-810)"}
-  POST /api/v1/auth/force_change_password: {access: public, token: true, note: "needs the one-time first-connection token"}
-  POST /api/v1/auth/forgot_password: {access: public, note: "same answer for known and unknown e-mails"}
-  POST /api/v1/auth/confirm_email: {access: public, token: true, note: "needs the one-time token e-mailed to the new address; one 401 for an unknown, used or expired token"}
-  POST /api/v1/auth/reset_password: {access: public, token: true, note: "needs the one-time reset token"}
-  POST /api/v1/auth/logout: {access: public, token: true, note: "needs the refresh token of the session it ends; same 204 for an unknown token (MAIR-692)"}
-  GET /api/v1/auth/jwks: {access: public, note: "public keys only (MAIR-680), never the private key"}
-  POST /api/v1/sessions/refresh: {access: public, token: true, note: "needs the refresh token"}
 
   # --- The caller's own account and sessions ---
   GET /api/v1/user/me/:

@@ -6,7 +6,8 @@ use utoipa::ToSchema;
 
 // Account state shown by the administration (MAIR-904), from the columns of `users u`: suspended by an
 // administrator, archived (« Inactif »), invited (never signed in: no password yet or first
-// connection pending) or active.
+// connection pending) or active. Whether an account has a password is read from
+// `v_users_password_state`: the role of this API has no grant on `users.password`.
 macro_rules! admin_account_status_sql {
     ($u:literal) => {
         concat!(
@@ -16,9 +17,9 @@ macro_rules! admin_account_status_sql {
               WHEN COALESCE(",
             $u,
             ".is_archived, false) THEN 'inactive' \
-              WHEN ",
+              WHEN NOT (SELECT ps.has_password FROM v_users_password_state ps WHERE ps.id = ",
             $u,
-            ".password IS NULL OR COALESCE(",
+            ".id) OR COALESCE(",
             $u,
             ".first_connect, false) THEN 'invited' \
               ELSE 'active' END)"
