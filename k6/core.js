@@ -281,9 +281,11 @@ export const readHandlers = {
     });
   },
   'GET /api/v1/user/me/': ({ request }) => check(request(), { 'me 200': (r) => r.status === 200 }),
-  // 404 while the caller has no photo.
+  // 404 while the caller has no photo: a documented answer, not a failed request.
   'GET /api/v1/user/me/photo': ({ request }) =>
-    check(request(), { 'photo 200 or none 404': (r) => r.status === 200 || r.status === 404 }),
+    check(request({ params: { responseCallback: http.expectedStatuses(200, 404) } }), {
+      'photo 200 or none 404': (r) => r.status === 200 || r.status === 404,
+    }),
   'GET /api/v1/user/me/2fa/': ({ request }) =>
     check(request(), { 'second factor status 200': (r) => r.status === 200 && r.json('enabled') === false }),
   'GET /api/v1/user/me/passkeys/': ({ request }) =>
