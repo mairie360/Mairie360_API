@@ -14996,7 +14996,7 @@
                 },
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"events_start_time\": \"2026-10-12T09:00:00Z\",\n  \"events_end_time\": \"2026-10-12T10:00:00Z\",\n  \"category\": \"meeting\",\n  \"location\": \"Services techniques\",\n  \"name\": \"Réunion de service (newman)\",\n  \"members\": [\n    {{agent_user_id}},\n    3\n  ]\n}"
+                  "raw": "{\n  \"events_start_time\": \"2026-10-12T09:00:00Z\",\n  \"events_end_time\": \"2026-10-12T10:00:00Z\",\n  \"category\": \"meeting\",\n  \"location\": \"Services techniques\",\n  \"name\": \"Réunion de service (newman)\",\n  \"members\": [\n    {{agent_user_id}},\n    4\n  ]\n}"
                 }
               }
             },
