@@ -20,6 +20,7 @@ WORKDIR /usr/src/app
 # The workspace needs the manifest of every module crate: one line per `crates/<module>`.
 COPY Cargo.toml Cargo.lock ./
 COPY crates/calendar/Cargo.toml crates/calendar/Cargo.toml
+COPY crates/core/Cargo.toml crates/core/Cargo.toml
 COPY crates/elearning/Cargo.toml crates/elearning/Cargo.toml
 COPY crates/message/Cargo.toml crates/message/Cargo.toml
 COPY crates/project/Cargo.toml crates/project/Cargo.toml
@@ -31,7 +32,10 @@ RUN mkdir src && echo "fn main() {}" > src/main.rs && touch src/lib.rs \
 
 COPY . .
 # Make sure cargo rebuilds the crate instead of keeping the placeholder built above.
-RUN touch src/main.rs src/lib.rs crates/*/src/lib.rs && cargo build --release --locked
+# The server, then the operations binary of the Core module (a workspace build at the root only
+# builds the root package).
+RUN touch src/main.rs src/lib.rs crates/*/src/lib.rs && cargo build --release --locked \
+    && cargo build --release --locked -p core_api --bin invite_passwordless
 
 # --- Stage 2: runtime (distroless, non-root) ---
 # The `nonroot` variant runs as uid/gid 65532. `USER` is repeated numerically so
@@ -42,6 +46,8 @@ FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a8
 WORKDIR /app
 
 COPY --from=builder /usr/src/app/target/release/mairie360_api /app/mairie360-api
+# One-shot job inviting the accounts without a password (`kubectl exec ... -- /app/invite-passwordless`).
+COPY --from=builder /usr/src/app/target/release/invite_passwordless /app/invite-passwordless
 
 USER 65532:65532
 

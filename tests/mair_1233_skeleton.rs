@@ -94,3 +94,44 @@ fn mair_1233_ci_publishes_the_single_image_and_contract() {
         "the image must ship the server binary as /app/mairie360-api"
     );
 }
+
+/// Every stack names the API service `mairie360` and keeps its services under `services:`: a
+/// service left with the name of a former API, or written under another top-level key, makes
+/// `docker compose` refuse the file, which nothing else checks before the stack runs.
+#[test]
+fn mair_1233_every_stack_declares_its_services_where_compose_reads_them() {
+    for name in [
+        "docker-compose.yml",
+        "docker-compose-integration.yml",
+        "docker-compose-security.yml",
+        "docker-compose-performance.yml",
+        "docker-compose-gdpr-marker.yml",
+        "docker-compose-gdpr-simulation.yml",
+    ] {
+        let compose = read(name);
+        let services = compose
+            .find("\nservices:\n")
+            .unwrap_or_else(|| panic!("{name} has no services"));
+        let top_level_after: Vec<&str> = compose[services + 1..]
+            .lines()
+            .skip(1)
+            .filter(|line| line.chars().next().is_some_and(char::is_alphabetic))
+            .collect();
+        assert!(
+            top_level_after.is_empty(),
+            "{name}: top-level keys after `services:` would swallow services: {top_level_after:?}"
+        );
+        let declared = |service: &str| compose[services..].contains(&format!("\n  {service}:\n"));
+        assert!(declared("mairie360"), "{name} must declare `mairie360`");
+        for former in ["project", "calendar", "message", "elearning", "core"] {
+            assert!(!declared(former), "{name} still declares `{former}`");
+        }
+        let before = &compose[..services];
+        for service in ["ws-journey", "fake-resend", "jwt-signer", "newman"] {
+            assert!(
+                !before.contains(&format!("\n  {service}:\n")),
+                "{name}: `{service}` is written before `services:`"
+            );
+        }
+    }
+}

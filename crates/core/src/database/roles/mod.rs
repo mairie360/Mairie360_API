@@ -1,0 +1,13 @@
+pub mod can_delete_role;
+pub mod change_role;
+pub mod create_role;
+pub mod delete_role;
+pub mod does_role_exist;
+pub mod get_roles;
+pub mod get_roles_by_id;
+pub mod get_roles_of_user;
+pub mod is_rename_forbidden;
+pub mod last_admin;
+pub mod lock_role;
+pub mod patch_role;
+pub mod set_role_modules;

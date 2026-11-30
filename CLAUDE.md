@@ -72,6 +72,32 @@ credentials). Its `AdminMiddleware` reads the state of the application, so
 `tests/routing_test.rs` gives one. A k6 module may export `readBudgets` for the reads that need a
 budget of their own.
 
+**Core** (`crates/core`, role `core_api`): users, sessions and authentication, roles, groups,
+resource access and their administration, taken over whole (what belongs to the dedicated auth API
+leaves later). Its routes keep their paths (`/auth`, `/sessions`, `/user`, `/groups`, `/roles`,
+`/ressources`, `/admin`); its search is `/api/v1/user/search`. It runs on the state of the server
+(same Postgres role, no second pool): `core_api::CoreModule::start` only reads its configuration
+(e-mails through Resend, `RATE_LIMIT_ENABLED`, `TOTP_ENCRYPTION_KEY`, `WEBAUTHN_RP_ID` /
+`WEBAUTHN_RP_ORIGIN`), starts the sweep of the session alerts and registers its own types in the
+application. `POST /api/v1/sessions/refresh` needs no JWT and is configured before the `/api`
+scope (`core_api::endpoints::public_config`). The image also ships `/app/invite-passwordless`.
+
+- **Session check**: every module trusts the lib's `JwtMiddleware`, which reads the state of the
+  session in Redis and asks the database only when Redis has no answer (key missing or Redis down).
+  The server does not wrap Core's former `session_guard` (a database check on every request); the
+  guard and its tests are still in the crate, unused by the server.
+- **Rate limits**: the Core routes carry their own limits, route by route
+  (`core_api::rate_limit`), and are skipped by the general per-user limiter
+  (`src/rate_limit.rs::module_rate_limit`, which replaces the lib's middleware on `/api`). Their
+  `429` is the one each operation documents; the contract adds none.
+- **Stacks**: a fake Resend (WireMock, `tests/fake-resend/`) in every stack, and in the
+  integration stack a `jwt-signer` (`tests/postman/jwt-signer.js`) that signs the JWTs the `Core`
+  folder of the collection forges for the accounts it creates; that folder carries its own
+  pre-request script. k6: `k6/core.js` declares two `coverageSets` (the GDPR exports at a low
+  rate, the second-factor policy alone at the end), which `load-test.js` keeps out of the reads
+  and writes. `tests/k6_coverage_test.rs` fails in `cargo test` when an operation of the contract
+  has no k6 handler, or two.
+
 The contract is merged as JSON (`swagger.rs::ApiDoc::openapi()` returns a `serde_json::Value`): a
 schema two modules define differently under one name is renamed after its module in each of them
 (`MessageUser`, `ProjectUser`) and every `$ref` follows; schemas that are identical or unique keep
@@ -184,28 +210,18 @@ never reached, or when an operation requiring `jwt` only got 401/403. The auth r
 `endpoints/swagger.rs::SecurityAddon` declares the `jwt` bearer scheme (the name every API uses) at the top level
 and marks every operation outside `/api/` public (`security: []`), mirroring `main.rs`.
 
-Session tokens (MAIR-680): only Core_API signs them, with its Ed25519 key (`EdDSA`, `kid` = RFC 7638 thumbprint,
-`iss` `mairie360-core`, `aud` `mairie360`). An API only gets `JWT_PUBLIC_KEY` (Core's public key as PEM, several
-`PUBLIC KEY` blocks during a rotation, `\n`-escaped line breaks accepted) and checks them with the lib.
-Since lib 6.0.0 `JWT_PUBLIC_KEY` is required, `JWT_SECRET` is no longer read and every HS256 token is refused.
-The lib refuses to start without `JWT_PUBLIC_KEY` or with its committed test key. Tests sign their tokens like Core with the lib's test key
-pair (`tests/session_tokens/`, the process only holding `JWT_PUBLIC_KEY`); `tests/mair_680_jwt_config.rs` checks the
-public key alone is a valid configuration.
+Session tokens: the Core module of this API signs them with its Ed25519 key (`EdDSA`, `kid` = RFC 7638
+thumbprint, `iss` `mairie360-core`, `aud` `mairie360`) and every module checks them with the lib. The API needs
+`JWT_PRIVATE_KEY` (Ed25519 PKCS#8 PEM) and `JWT_PUBLIC_KEY` (its public key, several `PUBLIC KEY` blocks during a
+rotation, `\n`-escaped line breaks accepted); there is no `JWT_SECRET` and every HS256 token is refused. The lib
+refuses to start with its committed test key. The `cargo test` tests sign their tokens with the lib's test key pair
+(`tests/session_tokens/`).
 
-- The dev stack (`docker-compose.yml`) defaults `JWT_PUBLIC_KEY` to the public half of the lib's test key pair
-  (`test_setup::http_setup::TEST_JWT_PUBLIC_KEY`) with `JWT_ALLOW_WEAK_SECRET: "true"`, which only that stack sets.
-  To call it, sign a token with the matching private key (in a subshell, so the keys do not stay exported):
-
-  ```bash
-  (export JWT_PRIVATE_KEY="$(openssl pkey -inform DER -in ~/.cargo/registry/src/*/mairie360_api_lib-4.5.0/src/test_setup/fixtures/session_test_key.der)"
-   export JWT_PUBLIC_KEY="$(printf '%s\n' "$JWT_PRIVATE_KEY" | openssl pkey -pubout)"
-   source ./test_secrets.sh && sign_jwt 1 admin 3600)
-  ```
-- The test stacks (integration, ZAP, k6, GDPR marker) require `JWT_PUBLIC_KEY` (`${JWT_PUBLIC_KEY:?…}`): their
-  `*_test.sh` script sources `test_secrets.sh`, which generates a fresh Ed25519 key pair per run, exports the public
-  key and signs the runners' tokens with the private one like Core does (`sign_jwt <sub> <role> <ttl> [key]`,
-  `sign_jwt_file` for k6, whose WebCrypto cannot sign Ed25519). The private key never reaches the API and nothing is
-  committed: run the scripts rather than `docker compose up` on those files.
+- Every stack, the dev one included, takes the key pair from the shell: the `*_test.sh` scripts source
+  `test_secrets.sh`, which generates a fresh pair and a `TOTP_ENCRYPTION_KEY` per run, exports them for the API and
+  signs the runners' tokens (`sign_jwt <sub> <role> <ttl> [key]`, `sign_jwt_file` for k6, whose WebCrypto cannot
+  sign Ed25519). For the dev stack, `source ./test_secrets.sh` before `docker compose up --watch`. Nothing is
+  committed: run the scripts rather than `docker compose up` on the test files.
 
 `load-test.js` is built on `coverage.js`: one handler per operation (`"METHOD /path"`), k6 aborts at init
 otherwise; the spec it reads is the one served by the image under test, saved into the `openapi-spec` volume by

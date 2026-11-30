@@ -78,11 +78,17 @@ fn to_json(document: &utoipa::openapi::OpenApi) -> Value {
     serde_json::to_value(document).expect("an OpenAPI document serializes")
 }
 
-/// A module's document as JSON, with the `429` of the rate limiter on the operations that do not
-/// document one themselves.
+/// A module's document as JSON, with the `429` of the general rate limiter on the operations that
+/// do not document one themselves.
 fn module_json(mut document: utoipa::openapi::OpenApi) -> Value {
     RateLimitAddon.modify(&mut document);
     to_json(&document)
+}
+
+/// The document of a module whose routes carry their own limits (see [`crate::rate_limit`]): each
+/// operation documents the `429` it can really answer, none is added.
+fn route_limited_module_json(document: &utoipa::openapi::OpenApi) -> Value {
+    to_json(document)
 }
 
 /// The document of every module with the name that prefixes its schemas when they clash, in the
@@ -92,6 +98,10 @@ fn modules() -> Vec<(&'static str, Value)> {
         (
             "Calendar",
             module_json(calendar_api::endpoints::swagger::ApiDoc::openapi()),
+        ),
+        (
+            "Core",
+            route_limited_module_json(&core_api::endpoints::swagger::ApiDoc::openapi()),
         ),
         (
             "Elearning",

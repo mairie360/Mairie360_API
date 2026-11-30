@@ -17,12 +17,14 @@
 // - `reads`: the GET operations of every module, ramping up to the read VUs of the profile;
 // - `writes`: every other operation with the write VUs of the profile;
 // - `stream`: the realtime routes, answered without the WebSocket upgrade;
+// - the coverage sets a module keeps apart (Core: the GDPR exports, the second-factor policy);
 // - the scenarios of each module (its rush, and for Message the real sockets and the polling), the
 //   rushes one after the other, failing if k6 has to drop iterations (the API no longer keeps up).
 import { check, sleep } from 'k6';
 import { createCoverage, loadSpec } from '/coverage.js';
 import { PROFILE } from '/k6/common.js';
 import * as calendar from '/k6/calendar.js';
+import * as core from '/k6/core.js';
 import * as elearning from '/k6/elearning.js';
 import * as message from '/k6/message.js';
 import * as project from '/k6/project.js';
@@ -39,20 +41,31 @@ const WRITE_BUDGET_MS = 500;
 
 const READ_METHODS = ['get', 'head', 'options'];
 
-const MODULES = { calendar, elearning, message, project };
+const MODULES = { calendar, core, elearning, message, project };
 
-/** The handlers of `kind` of every module; each one receives the `setup()` data of its own module. */
+/** `handlers` of module `name`, each one receiving the `setup()` data of that module. */
+function scoped(handlers, name, into = {}) {
+  for (const operation of Object.keys(handlers)) {
+    if (into[operation]) throw new Error(`Two modules handle ${operation}`);
+    into[operation] = (call) => handlers[operation](Object.assign({}, call, { data: call.data ? call.data[name] : undefined }));
+  }
+  return into;
+}
+
+/** The handlers of `kind` of every module. */
 function moduleHandlers(kind) {
   const merged = {};
-  for (const name of Object.keys(MODULES)) {
-    const handlers = MODULES[name][kind] || {};
-    for (const operation of Object.keys(handlers)) {
-      if (merged[operation]) throw new Error(`Two modules handle ${operation}`);
-      merged[operation] = (call) => handlers[operation](Object.assign({}, call, { data: call.data ? call.data[name] : undefined }));
-    }
-  }
+  for (const name of Object.keys(MODULES)) scoped(MODULES[name][kind] || {}, name, merged);
   return merged;
 }
+
+/**
+ * Coverage sets a module keeps out of the reads and writes (`coverageSets`: a name, its handlers, the
+ * `matches(method, path)` of its operations and its latency budget). Each runs in the scenario of
+ * its name, which the module declares and this file exports below.
+ */
+const SETS = [].concat(...Object.keys(MODULES).map((name) => (MODULES[name].coverageSets || []).map((set) => Object.assign({ module: name }, set))));
+const inOwnSet = (method, path) => SETS.some((set) => set.matches(method, path));
 
 /** A property (`scenarios`, `thresholds`) merged over every module. */
 function moduleOptions(key) {
@@ -85,14 +98,18 @@ const reads = createCoverage(
     },
     moduleHandlers('readHandlers'),
   ),
-  { spec: specSubset(spec, (method, path) => READ_METHODS.includes(method) && !REALTIME_PATHS.includes(path)) },
+  { spec: specSubset(spec, (method, path) => READ_METHODS.includes(method) && !REALTIME_PATHS.includes(path) && !inOwnSet(method, path)) },
 );
 const stream = createCoverage(moduleHandlers('streamHandlers'), {
   spec: specSubset(spec, (method, path) => READ_METHODS.includes(method) && REALTIME_PATHS.includes(path)),
 });
 const writes = createCoverage(moduleHandlers('writeHandlers'), {
-  spec: specSubset(spec, (method) => !READ_METHODS.includes(method)),
+  spec: specSubset(spec, (method, path) => !READ_METHODS.includes(method) && !inOwnSet(method, path)),
 });
+const ownSets = {};
+for (const set of SETS) {
+  ownSets[set.name] = createCoverage(scoped(set.handlers, set.module), { spec: specSubset(spec, set.matches) });
+}
 
 /** Operations a module gives a budget of their own (its `readBudgets`), in ms. */
 const OWN_BUDGETS_MS = moduleOptions('readBudgets');
@@ -108,6 +125,8 @@ function latencyThresholds(coverage, budgetMs) {
 }
 
 export const options = {
+  // setup() creates the sign-in accounts of the Core module (four argon2 hashes each).
+  setupTimeout: '5m',
   scenarios: {
     reads: {
       executor: 'ramping-vus',
@@ -138,6 +157,7 @@ export const options = {
     ...latencyThresholds(reads, READ_BUDGET_MS),
     ...latencyThresholds(stream, READ_BUDGET_MS),
     ...latencyThresholds(writes, WRITE_BUDGET_MS),
+    ...Object.assign({}, ...SETS.map((set) => latencyThresholds(ownSets[set.name], set.budgetMs))),
     ...moduleOptions('thresholds'),
     dropped_iterations: ['count==0'], // every rush kept its rate
     // Strict: one wrong status or one missing seeded row fails the run.
@@ -186,4 +206,18 @@ export const websocketScenario = message.websocketScenario;
 
 export function chatPollScenario(data) {
   message.chatPollScenario(data.message);
+}
+
+export function loginRushScenario(data) {
+  core.loginRushScenario(data.core);
+}
+
+// The coverage sets of the Core module: the GDPR exports at their own rate (the arrival rate paces
+// them, no sleep) and, once, alone, the second-factor policy.
+export function exportsScenario(data) {
+  ownSets.exports.run({ headers: ADMIN, data });
+}
+
+export function policyScenario(data) {
+  ownSets.policy.run({ headers: ADMIN, data });
 }

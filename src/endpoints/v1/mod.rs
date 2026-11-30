@@ -13,5 +13,8 @@ pub fn config(cfg: &mut web::ServiceConfig, states: Option<&ModuleStates>) {
         elearning_api::endpoints::mount(cfg, states.map(|states| &states.elearning));
         message_api::endpoints::mount(cfg, states.map(|states| &states.message));
         project_api::endpoints::mount(cfg, states.map(|states| &states.project));
+        // Last: its `/admin` and `/user` scopes take every path left under these prefixes. Its
+        // handlers read the state of the application, which connects as the role of this module.
+        core_api::endpoints::mount(cfg);
     }));
 }

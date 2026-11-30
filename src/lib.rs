@@ -10,4 +10,5 @@
 pub mod database;
 pub mod endpoints;
 pub mod modules;
+pub mod rate_limit;
 pub mod request_log;

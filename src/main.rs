@@ -17,10 +17,11 @@ use mairie360_api::endpoints::{config_with, health};
 use mairie360_api::modules::{Connection, ModuleStates};
 use mairie360_api::request_log::request_logger;
 
+use mairie360_api::rate_limit::module_rate_limit;
 use mairie360_api_lib::env_manager::{get_critical_env_var, get_env_var};
 use mairie360_api_lib::logging::telemetry::{init_telemetry, TracingLogger};
 use mairie360_api_lib::request_log::{hide_query, restore_query, RedactedRootSpanBuilder};
-use mairie360_api_lib::security::{rate_limit_middleware, JwtMiddleware, RateLimiter};
+use mairie360_api_lib::security::{JwtMiddleware, RateLimiter};
 use mairie360_api_lib::state::AppState;
 
 use utoipa_swagger_ui::SwaggerUi;
@@ -68,6 +69,12 @@ async fn main() -> std::io::Result<()> {
     }
     let modules_data = web::Data::new(modules.clone());
     let data = web::Data::new(state);
+    // The Core module runs on the state of the server (same Postgres role): it only adds its own
+    // configuration to the application, and starts its background sweep.
+    let core = core_api::CoreModule::start(&data).map_err(|error| {
+        tracing::error!("Core module: {error}");
+        std::io::Error::other(error)
+    })?;
     let host = get_critical_env_var("HOST");
     let port = get_critical_env_var("PORT");
     let bind_address = format!("{}:{}", host, port);
@@ -81,6 +88,7 @@ async fn main() -> std::io::Result<()> {
         App::new()
             .app_data(data.clone())
             .app_data(modules_data.clone())
+            .configure(|cfg| core.register(cfg))
             .app_data(rate_limiter.clone())
             // Method and path only, never the query string (MAIR-290, see `request_log`).
             .wrap(request_logger())
@@ -108,9 +116,11 @@ async fn main() -> std::io::Result<()> {
             .service(health::ready)
             // 3. Endpoints protected by the JWT, then limited per user (`wrap` order: the last one
             //    runs first, so the token is checked before the budget).
+            // The routes under `/api` that need no JWT (the session refresh), before the scope.
+            .configure(core_api::endpoints::public_config)
             .service(
                 web::scope("/api")
-                    .wrap(from_fn(rate_limit_middleware))
+                    .wrap(from_fn(module_rate_limit))
                     .wrap(JwtMiddleware)
                     .configure(config_with(modules.clone())),
             )

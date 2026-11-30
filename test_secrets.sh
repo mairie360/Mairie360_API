@@ -2,24 +2,28 @@
 # Sourced by integration_test.sh, security_test.sh, performance_test.sh and gdpr_marker_test.sh
 # (MAIR-428, MAIR-680).
 #
-# Only Core_API signs session JWTs (MAIR-680): this API gets Core's public key (JWT_PUBLIC_KEY) and
-# no JWT_SECRET, so it accepts EdDSA tokens signed with Core's key and refuses every HS256 token.
-# Each run plays Core with a fresh Ed25519 key pair (unless JWT_PRIVATE_KEY and JWT_PUBLIC_KEY are
-# both exported) and signs here the tokens the runners need, the way Core signs them: `alg` EdDSA,
-# `kid` = RFC 7638 thumbprint of the public key, `iss` mairie360-core, `aud` mairie360. Only the
-# public key and the tokens leave this script: no key or token valid anywhere is committed, and the
-# API never sees the private key.
+# The Core module of this API signs the session JWTs with an Ed25519 key (`alg` EdDSA, `kid` = RFC
+# 7638 thumbprint of the public key, `iss` mairie360-core, `aud` mairie360) and every module checks
+# them with the public key; there is no JWT_SECRET and every HS256 token is refused. Each run gets
+# a fresh key pair (unless JWT_PRIVATE_KEY and JWT_PUBLIC_KEY are both exported), handed to the API,
+# and this script signs with it the tokens the runners need, the way the API signs them. No key or
+# token valid anywhere is committed.
 #
-# Exports JWT_PUBLIC_KEY and ADMIN_JWT (user 1, the Admin seeded by liquibase, valid 2 hours) and
+# Exports JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, TOTP_ENCRYPTION_KEY and ADMIN_JWT (user 1, the Admin seeded by liquibase, valid 2 hours) and
 # defines sign_jwt and sign_jwt_file. Needs openssl 3.
 
 if [ -z "${JWT_PRIVATE_KEY:-}" ] || [ -z "${JWT_PUBLIC_KEY:-}" ]; then
     JWT_PRIVATE_KEY="$(openssl genpkey -algorithm ed25519 2>/dev/null)" || return 1
     JWT_PUBLIC_KEY="$(printf '%s\n' "$JWT_PRIVATE_KEY" | openssl pkey -pubout)" || return 1
 fi
-# The private key stays in this shell: only Core would hold it.
-export -n JWT_PRIVATE_KEY 2>/dev/null
-export JWT_PUBLIC_KEY
+# The API holds the Core module, which signs the session tokens: it gets both keys.
+export JWT_PRIVATE_KEY JWT_PUBLIC_KEY
+
+# Seals the second-factor secrets of the Core module (base64 of 32 bytes), fresh per run.
+if [ -z "${TOTP_ENCRYPTION_KEY:-}" ]; then
+    TOTP_ENCRYPTION_KEY="$(openssl rand -base64 32)" || return 1
+fi
+export TOTP_ENCRYPTION_KEY
 
 # Base64url without padding, from stdin.
 b64url() {
