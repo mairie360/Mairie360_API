@@ -1,0 +1,132 @@
+//! MAIR-1233: the former APIs are modules of one server. Each module is mounted under `/api/v1`
+//! with a state of its own (the Postgres role its API had), and the OpenAPI document of the server
+//! is the merge of the modules' documents.
+
+mod common;
+#[allow(dead_code)]
+mod session_tokens;
+
+use actix_web::{http::StatusCode, test, web, App};
+use mairie360_api::endpoints::swagger::ApiDoc;
+use mairie360_api::endpoints::{config, config_with};
+use mairie360_api::modules::ModuleStates;
+use mairie360_api_lib::security::JwtMiddleware;
+use mairie360_api_lib::state::AppState;
+use mairie360_api_lib::test_setup::queries_setup::{get_shared_db, get_shared_db_as, ADMIN_ID};
+use utoipa::OpenApi;
+
+use common::api_db_url;
+use session_tokens::{core_token, set_jwt_env};
+
+/// Nothing listens on port 1: the tokens carry no session id and the lists read here declare no
+/// cache the test relies on, so Redis is never needed.
+const UNREACHABLE_REDIS: &str = "redis://127.0.0.1:1";
+
+async fn state_as(role: &str) -> web::Data<AppState> {
+    web::Data::new(AppState::new(UNREACHABLE_REDIS.to_owned(), get_shared_db_as(role).await).await)
+}
+
+async fn admin_token() -> String {
+    get_shared_db().await;
+    core_token(*ADMIN_ID.get().expect("seeded admin"))
+}
+
+/// `GET /api/v1/projects/` as the seeded Admin, on a server whose own state is Core's role.
+async fn list_projects(modules: Option<ModuleStates>) -> StatusCode {
+    set_jwt_env();
+    let server_state = AppState::new(UNREACHABLE_REDIS.to_owned(), api_db_url().await).await;
+    let token = admin_token().await;
+    let scope = web::scope("/api").wrap(JwtMiddleware);
+    let scope = match modules {
+        Some(modules) => scope.configure(config_with(modules)),
+        None => scope.configure(config),
+    };
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(server_state))
+            .service(scope),
+    )
+    .await;
+    let request = test::TestRequest::get()
+        .uri("/api/v1/projects/")
+        .insert_header(("Authorization", format!("Bearer {token}")))
+        .to_request();
+    match test::try_call_service(&app, request).await {
+        Ok(response) => response.status(),
+        Err(error) => error.error_response().status(),
+    }
+}
+
+/// The Project module answers on its own pool: the role of the server (`core_api`) has no grant on
+/// `projects`, `project_api` has.
+#[actix_web::test]
+async fn mair_1233_a_module_runs_its_queries_as_its_own_role() {
+    let modules = ModuleStates {
+        project: state_as("project_api").await,
+    };
+    assert_eq!(list_projects(Some(modules)).await, StatusCode::OK);
+}
+
+/// Without a state of its own the module would run as the server's role, which Postgres refuses:
+/// the grants of a module do not leak to the others through a shared pool.
+#[actix_web::test]
+async fn mair_1233_a_module_on_the_role_of_the_server_is_refused_by_postgres() {
+    assert_eq!(list_projects(None).await, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+/// A module given the role of another module is refused the same way.
+#[actix_web::test]
+async fn mair_1233_a_module_on_the_role_of_another_is_refused_by_postgres() {
+    let modules = ModuleStates {
+        project: state_as("calendar_api").await,
+    };
+    assert_eq!(
+        list_projects(Some(modules)).await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+}
+
+fn spec() -> serde_json::Value {
+    serde_json::to_value(ApiDoc::openapi()).expect("serializable OpenAPI contract")
+}
+
+/// Every operation a module documents under `/api/` is in the contract of the server, unchanged.
+#[core::prelude::v1::test]
+fn mair_1233_the_contract_holds_every_operation_of_the_modules() {
+    let spec = spec();
+    let project = serde_json::to_value(project_api::endpoints::swagger::ApiDoc::openapi())
+        .expect("serializable module contract");
+    let mut checked = 0;
+    for (path, operations) in project["paths"].as_object().expect("paths") {
+        if !path.starts_with("/api/") {
+            continue;
+        }
+        for (method, operation) in operations.as_object().expect("operations") {
+            assert_eq!(
+                &spec["paths"][path][method]["responses"], &operation["responses"],
+                "{method} {path}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "the Project module documents no operation");
+}
+
+/// The probes and the document exist once, and the search of a module sits under its domain:
+/// `/api/v1/search` is left to the global search.
+#[core::prelude::v1::test]
+fn mair_1233_module_searches_sit_under_their_domain() {
+    let spec = spec();
+    let paths = spec["paths"].as_object().expect("paths");
+    assert!(paths.contains_key("/api/v1/projects/search"));
+    assert!(!paths.contains_key("/api/v1/search"));
+    assert!(paths.contains_key("/health") && paths.contains_key("/ready"));
+    assert_eq!(spec["info"]["title"], "Mairie 360 API");
+    let probe_tags = spec["tags"]
+        .as_array()
+        .expect("tags")
+        .iter()
+        .filter(|tag| tag["name"] == "probes")
+        .count();
+    assert!(probe_tags <= 1, "the probes tag is documented once");
+}

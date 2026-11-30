@@ -16,13 +16,17 @@ USER dev
 WORKDIR /usr/src/mairie360
 
 # --- DEPENDENCY CACHE ---
+# The workspace needs the manifest of every module crate: one line per `crates/<module>`.
 COPY --chown=dev:dev Cargo.toml Cargo.lock ./
-RUN mkdir src && echo "fn main() {}" > src/main.rs
-# This layer stays cached as long as Cargo.toml and Cargo.lock do not change
-RUN cargo build --locked && rm -rf src
+COPY --chown=dev:dev crates/project/Cargo.toml crates/project/Cargo.toml
+RUN mkdir src && echo "fn main() {}" > src/main.rs \
+    && for crate in crates/*; do mkdir "$crate/src" && touch "$crate/src/lib.rs"; done
+# This layer stays cached as long as the manifests and Cargo.lock do not change
+RUN cargo build --locked && rm -rf src crates/*/src
 # -----------------------------
 
 COPY --chown=dev:dev src ./src
+COPY --chown=dev:dev crates ./crates
 
 EXPOSE 3000
 CMD ["/usr/local/bin/entrypoint.sh"]

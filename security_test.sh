@@ -35,6 +35,9 @@ if [ ! -f "$CICD_DIR/tests/k6/coverage.js" ]; then
 fi
 
 echo "==> [1/4] Starting the stack and the ZAP scan..."
+# Fresh database on every run (MAIR-474): a volume left by a previous run would hand the
+# stack its rows (rows the scan deleted, the previous volume seed) instead of the seed under test.
+docker compose -f "$COMPOSE_FILE" down -v --remove-orphans > /dev/null 2>&1
 docker compose -f "$COMPOSE_FILE" up -d
 
 echo "==> [2/4] Waiting for the ZAP scan to finish..."
@@ -45,7 +48,7 @@ echo "==> [3/4] Report (logs)..."
 docker compose -f "$COMPOSE_FILE" logs "$SERVICE_NAME"
 
 echo "==> [4/4] Cleaning up the containers..."
-docker compose -f "$COMPOSE_FILE" down
+docker compose -f "$COMPOSE_FILE" down -v
 
 echo "----------------------------------------"
 echo "Final exit code: $EXIT_CODE"

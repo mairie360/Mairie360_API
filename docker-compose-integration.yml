@@ -14,14 +14,19 @@ x-common-env: &common-env
   REDIS_URL: redis://redis:6379
   DB_TYPE: postgres
   DB_NAME: mairie_360_database
-  # The API connects with its own role, like in staging/prod (MAIR-556): a query its grants do not
-  # cover fails here. The superuser stays for postgres, liquibase and the seeder.
+  # The server and each module connect with a role of their own, like in staging/prod: a query
+  # outside the grants of a module fails here. The superuser stays for postgres, liquibase and the
+  # seeder.
   DB_USER: core_api
   DB_HOST: postgres
   DB_PASSWORD: core-api-password
+  PROJECT_DB_USER: project_api
+  PROJECT_DB_PASSWORD: project-api-password
   DB_PORT: 5432
   # Serves Swagger UI and /api-docs/openapi.json: dev and test stacks only, never production.
   API_DOCS_ENABLED: "true"
+  # The collection replays hundreds of calls as a few users: no per-user quota.
+  RATE_LIMIT_PER_SECOND: "0"
 
 services:
   postgres:
@@ -65,6 +70,7 @@ services:
       update
       -Dallow_template_admin=true
       -Dcore_api_password=core-api-password
+      -Dproject_api_password=project-api-password
     networks:
       - backend
 
@@ -160,6 +166,8 @@ services:
       --environment /etc/newman/environment.json
       --env-var jwt_admin=${JWT_ADMIN:?JWT_ADMIN must be set, run ./integration_test.sh}
       --env-var jwt_agent=${JWT_AGENT:?JWT_AGENT must be set, run ./integration_test.sh}
+      --env-var jwt_responsable=${JWT_RESPONSABLE:?JWT_RESPONSABLE must be set, run ./integration_test.sh}
+      --env-var jwt_ghost=${JWT_GHOST:?JWT_GHOST must be set, run ./integration_test.sh}
       --env-var jwt_forged=${JWT_FORGED:?JWT_FORGED must be set, run ./integration_test.sh}
       --env-var jwt_expired=${JWT_EXPIRED:?JWT_EXPIRED must be set, run ./integration_test.sh}
       --env-var baseUrl=http://mairie360:3000

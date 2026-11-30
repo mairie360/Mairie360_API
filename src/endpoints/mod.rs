@@ -8,6 +8,8 @@ pub mod validation;
 
 use actix_web::web;
 
+use crate::modules::ModuleStates;
+
 /// Message of the `400` answered for a path parameter that does not parse. It names the rule,
 /// never the value received (MAIR-290).
 const INVALID_PATH_MESSAGE: &str = "Invalid path: ids are integers.";
@@ -19,8 +21,18 @@ fn path_config() -> web::PathConfig {
         .error_handler(|_, _| actix_web::error::ErrorBadRequest(INVALID_PATH_MESSAGE))
 }
 
+/// The `/api` tree without module states: every module reads the state of the application.
 pub fn config(cfg: &mut web::ServiceConfig) {
-    cfg.app_data(path_config()).configure(v1::config);
+    cfg.app_data(path_config())
+        .configure(|cfg| v1::config(cfg, None));
+}
+
+/// The `/api` tree of the server: every module runs on its own state.
+pub fn config_with(states: ModuleStates) -> impl FnOnce(&mut web::ServiceConfig) {
+    move |cfg| {
+        cfg.app_data(path_config())
+            .configure(|cfg| v1::config(cfg, Some(&states)));
+    }
 }
 
 #[cfg(test)]

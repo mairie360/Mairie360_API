@@ -1,7 +1,13 @@
-pub mod doc;
-
 use actix_web::web;
 
-pub fn config(cfg: &mut web::ServiceConfig) {
-    cfg.service(web::scope("/v1"));
+use crate::modules::ModuleStates;
+
+/// The `/v1` scope: the scopes of every module, side by side.
+///
+/// With `states`, each module runs on its own state (Postgres role and pool); without them the
+/// modules read the state of the application, which is enough for the tests that only route.
+pub fn config(cfg: &mut web::ServiceConfig, states: Option<&ModuleStates>) {
+    cfg.service(web::scope("/v1").configure(|cfg| {
+        project_api::endpoints::mount(cfg, states.map(|states| &states.project));
+    }));
 }
