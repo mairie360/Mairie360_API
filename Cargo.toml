@@ -16,7 +16,7 @@ governor = "0.10"
 calendar_api = { path = "crates/calendar" }
 core_api = { path = "crates/core" }
 elearning_api = { path = "crates/elearning" }
-mairie360_api_lib = { version = "6.0.0", features = ["otel", "tracing-actix"] }
+mairie360_api_lib = { version = "7.0.0", features = ["otel", "tracing-actix"] }
 message_api = { path = "crates/message" }
 percent-encoding = "2.3"
 project_api = { path = "crates/project" }
@@ -32,8 +32,8 @@ utoipa-swagger-ui = { version = "10", features = ["actix-web"] }
 async-trait = "0.1.89"
 # Captures the request log of actix's `Logger` in the request_log tests (MAIR-290).
 log = "0.4"
-mairie360_api_lib = { version = "6.0.0", features = ["test-utils"] }
-jsonwebtoken = "11"
+mairie360_api_lib = { version = "7.0.0", features = ["test-utils"] }
+jsonwebtoken = "12"
 url = "2.5"
 # Feeds the in-memory span exporter of `tests/telemetry_test.rs`.
 tracing-subscriber = "0.3.23"

@@ -12,7 +12,7 @@ actix-web = "4"
 async-trait = "0.1.89"
 chrono = { version = "0.4.45", features = ["serde"] }
 futures-util = "0.3"
-mairie360_api_lib = { version = "6.0.0", features = ["otel"] }
+mairie360_api_lib = { version = "7.0.0", features = ["otel"] }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = { version = "1.0.140", features = ["raw_value"] }
 serde_path_to_error = "0.1"
@@ -24,11 +24,11 @@ tracing = "0.1.44"
 [dev-dependencies]
 # Captures the request log of actix's `Logger` in the request_log tests.
 log = "0.4"
-mairie360_api_lib = { version = "6.0.0", features = ["test-utils"] }
+mairie360_api_lib = { version = "7.0.0", features = ["test-utils"] }
 once_cell = "1.21.3"
 actix-http = "3"
 # Forges the tokens the refusal sweep sends (same version and features as mairie360_api_lib).
-jsonwebtoken = { version = "11.0.0", default-features = false, features = ["rust_crypto"] }
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 # Feeds the in-memory span exporter of `tests/endpoints/telemetry.rs`.
 tracing-subscriber = "0.3.23"
 # Reads access-matrix.yaml in tests/endpoints/access_matrix.rs.

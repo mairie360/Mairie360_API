@@ -284,7 +284,7 @@ fn refused_headers(user_id: i32) -> Vec<(&'static str, String)> {
                 encode(
                     &Header::default(),
                     &valid,
-                    &EncodingKey::from_secret(b"refresh_test_secret")
+                    &EncodingKey::from_secret(b"refresh_test_secret").unwrap()
                 )
                 .unwrap()
             ),

@@ -74,7 +74,12 @@ fn base64url(bytes: &[u8]) -> String {
 fn refused_headers(user_id: u64) -> Vec<(&'static str, String)> {
     let valid = core_claims(user_id, now() + 3600);
     let hs256 = |claims: &Claims, key: &[u8]| {
-        encode(&Header::default(), claims, &EncodingKey::from_secret(key)).unwrap()
+        encode(
+            &Header::default(),
+            claims,
+            &EncodingKey::from_secret(key).unwrap(),
+        )
+        .unwrap()
     };
     let genuine = sign_like_core(&valid);
     let mut parts = genuine.split('.');

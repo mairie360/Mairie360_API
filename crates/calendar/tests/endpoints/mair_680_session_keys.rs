@@ -18,7 +18,7 @@ fn hs256(user_id: u64, secret: &[u8]) -> (&'static str, String) {
     let token = encode(
         &Header::default(),
         &Claims::new(&user_id.to_string(), "Admin", now() + 3600),
-        &EncodingKey::from_secret(secret),
+        &EncodingKey::from_secret(secret).unwrap(),
     )
     .unwrap();
     ("Authorization", format!("Bearer {token}"))
