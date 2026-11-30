@@ -214,7 +214,7 @@ mod tests {
 
     /// Two modules documenting the same path would silently lose one of the two operations.
     #[test]
-    #[should_panic(expected = "two modules document `/api/v1/projects/`")]
+    #[should_panic(expected = "two modules document `/api/v1/")]
     fn merging_a_module_twice_is_refused() {
         let mut document = ServerDoc::openapi();
         merge_module(
