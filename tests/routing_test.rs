@@ -1,7 +1,6 @@
 use actix_web::{http::Method, test, web, App, HttpResponse};
 use mairie360_api::endpoints::swagger::ApiDoc;
 use mairie360_api::endpoints::{config, health};
-use utoipa::OpenApi;
 
 // Every operation published in the OpenAPI contract (the one the `@mairie360/<name>-api-openapi` package is
 // generated from) must hit an actix route that is really mounted, the way `main.rs` mounts them. No database
@@ -19,7 +18,7 @@ async fn every_published_operation_is_routed() {
     )
     .await;
 
-    let document = serde_json::to_value(ApiDoc::openapi()).expect("serializable OpenAPI contract");
+    let document = ApiDoc::openapi();
     let paths = document["paths"].as_object().expect("paths");
     let mut checked = 0;
     let mut unrouted = Vec::new();

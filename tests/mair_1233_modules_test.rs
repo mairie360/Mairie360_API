@@ -33,12 +33,14 @@ async fn admin_token() -> String {
 
 /// A list of each module, read as the seeded Admin.
 const PROJECTS: &str = "/api/v1/projects/";
+const CHATS: &str = "/api/v1/chats/";
 const CALENDAR: &str = "/api/v1/calendar?start=2026-01-01T00:00:00Z&end=2026-01-31T00:00:00Z";
 
 /// Every module on the role of its former API.
 async fn own_roles() -> ModuleStates {
     ModuleStates {
         calendar: state_as("calendar_api").await,
+        message: message_api::MessageModule::idle(state_as("message_api").await),
         project: state_as("project_api").await,
     }
 }
@@ -75,6 +77,7 @@ async fn get(uri: &str, modules: Option<ModuleStates>) -> StatusCode {
 async fn mair_1233_a_module_runs_its_queries_as_its_own_role() {
     assert_eq!(get(PROJECTS, Some(own_roles().await)).await, StatusCode::OK);
     assert_eq!(get(CALENDAR, Some(own_roles().await)).await, StatusCode::OK);
+    assert_eq!(get(CHATS, Some(own_roles().await)).await, StatusCode::OK);
 }
 
 /// Without a state of its own a module would run as the server's role, which Postgres refuses:
@@ -85,15 +88,27 @@ async fn mair_1233_a_module_on_the_role_of_the_server_is_refused_by_postgres() {
     assert_eq!(get(CALENDAR, None).await, StatusCode::INTERNAL_SERVER_ERROR);
 }
 
+/// The Message module also needs its realtime state: without the module's states its handlers find
+/// none in the application and answer `500`, they never fall back on another module's.
+#[actix_web::test]
+async fn mair_1233_the_message_module_needs_its_own_states() {
+    assert_eq!(get(CHATS, None).await, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
 /// A module given the role of another module is refused the same way.
 #[actix_web::test]
 async fn mair_1233_a_module_on_the_role_of_another_is_refused_by_postgres() {
     let swapped = ModuleStates {
         calendar: state_as("project_api").await,
-        project: state_as("calendar_api").await,
+        message: message_api::MessageModule::idle(state_as("calendar_api").await),
+        project: state_as("message_api").await,
     };
     assert_eq!(
         get(PROJECTS, Some(swapped.clone())).await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(
+        get(CHATS, Some(swapped.clone())).await,
         StatusCode::INTERNAL_SERVER_ERROR
     );
     assert_eq!(
@@ -103,7 +118,7 @@ async fn mair_1233_a_module_on_the_role_of_another_is_refused_by_postgres() {
 }
 
 fn spec() -> serde_json::Value {
-    serde_json::to_value(ApiDoc::openapi()).expect("serializable OpenAPI contract")
+    ApiDoc::openapi()
 }
 
 /// Every operation a module documents under `/api/` is in the contract of the server, unchanged.
@@ -114,6 +129,10 @@ fn mair_1233_the_contract_holds_every_operation_of_the_modules() {
         (
             "calendar",
             serde_json::to_value(calendar_api::endpoints::swagger::ApiDoc::openapi()),
+        ),
+        (
+            "message",
+            serde_json::to_value(message_api::endpoints::swagger::ApiDoc::openapi()),
         ),
         (
             "project",
@@ -128,10 +147,24 @@ fn mair_1233_the_contract_holds_every_operation_of_the_modules() {
                 continue;
             }
             for (method, operation) in operations.as_object().expect("operations") {
+                // Schema names may differ (a clashing schema is named after its module): compare
+                // what the operation answers, status by status.
+                let served = &spec["paths"][path][method];
                 assert_eq!(
-                    &spec["paths"][path][method]["responses"], &operation["responses"],
+                    served["operationId"], operation["operationId"],
                     "{method} {path}"
                 );
+                let statuses = |operation: &serde_json::Value| -> Vec<(String, String)> {
+                    operation["responses"]
+                        .as_object()
+                        .expect("responses")
+                        .iter()
+                        .map(|(status, response)| {
+                            (status.clone(), response["description"].to_string())
+                        })
+                        .collect()
+                };
+                assert_eq!(statuses(served), statuses(operation), "{method} {path}");
                 checked += 1;
             }
         }
@@ -147,6 +180,7 @@ fn mair_1233_module_searches_sit_under_their_domain() {
     let paths = spec["paths"].as_object().expect("paths");
     assert!(paths.contains_key("/api/v1/projects/search"));
     assert!(paths.contains_key("/api/v1/calendar/search"));
+    assert!(paths.contains_key("/api/v1/chats/search"));
     assert!(!paths.contains_key("/api/v1/search"));
     assert!(paths.contains_key("/health") && paths.contains_key("/ready"));
     assert_eq!(spec["info"]["title"], "Mairie 360 API");

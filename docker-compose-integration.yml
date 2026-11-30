@@ -5,6 +5,25 @@ volumes:
   postgres-data:
   redis-data:
 
+  # newman cannot open a WebSocket: this journey (frames, ACL, eviction over
+  # GET /api/v1/chats/ws) runs after the collection, on the same stack (integration_test.sh).
+  ws-journey:
+    image: node:26-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1
+    profiles: ["journey"]
+    networks:
+      - backend
+    volumes:
+      - ./tests/websocket:/journey:ro
+    environment:
+      BASE_URL: http://mairie360:3000
+      JWT_ADMIN: ${JWT_ADMIN:?JWT_ADMIN must be set, run ./integration_test.sh}
+      JWT_AGENT: ${JWT_AGENT:?JWT_AGENT must be set, run ./integration_test.sh}
+      JWT_THIRD: ${JWT_THIRD:?JWT_THIRD must be set, run ./integration_test.sh}
+    depends_on:
+      mairie360-ready:
+        condition: service_completed_successfully
+    command: ["node", "/journey/journey.mjs"]
+
 networks:
   backend:
 
@@ -22,6 +41,8 @@ x-common-env: &common-env
   DB_PASSWORD: core-api-password
   CALENDAR_DB_USER: calendar_api
   CALENDAR_DB_PASSWORD: calendar-api-password
+  MESSAGE_DB_USER: message_api
+  MESSAGE_DB_PASSWORD: message-api-password
   PROJECT_DB_USER: project_api
   PROJECT_DB_PASSWORD: project-api-password
   DB_PORT: 5432
@@ -73,6 +94,7 @@ services:
       -Dallow_template_admin=true
       -Dcore_api_password=core-api-password
       -Dcalendar_api_password=calendar-api-password
+      -Dmessage_api_password=message-api-password
       -Dproject_api_password=project-api-password
     networks:
       - backend
@@ -171,6 +193,7 @@ services:
       --env-var jwt_agent=${JWT_AGENT:?JWT_AGENT must be set, run ./integration_test.sh}
       --env-var jwt_responsable=${JWT_RESPONSABLE:?JWT_RESPONSABLE must be set, run ./integration_test.sh}
       --env-var jwt_ghost=${JWT_GHOST:?JWT_GHOST must be set, run ./integration_test.sh}
+      --env-var jwt_third=${JWT_THIRD:?JWT_THIRD must be set, run ./integration_test.sh}
       --env-var jwt_forged=${JWT_FORGED:?JWT_FORGED must be set, run ./integration_test.sh}
       --env-var jwt_expired=${JWT_EXPIRED:?JWT_EXPIRED must be set, run ./integration_test.sh}
       --env-var baseUrl=http://mairie360:3000

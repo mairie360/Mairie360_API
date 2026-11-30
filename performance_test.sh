@@ -29,7 +29,7 @@ JWT_TOKENS_FILE="$(mktemp --suffix=.json)"
 chmod 644 "$JWT_TOKENS_FILE"  # read by the k6 container user
 export JWT_TOKENS_FILE
 echo "==> Signing the k6 callers' tokens..."
-sign_jwt_file "$JWT_TOKENS_FILE" user 7200 1 2 3 4 $(seq 100001 102000) $(seq 103001 103100) $(seq 300001 302000) || exit 1
+sign_jwt_file "$JWT_TOKENS_FILE" user 7200 1 2 3 4 $(seq 100001 102000) $(seq 103001 103100) $(seq 300001 302000) $(seq 400001 402000) || exit 1
 
 # Shared CI test files (OpenAPI coverage gate, MAIR-194: ZAP hook and k6 coverage module). CI
 # checks mairie360/CICD out as cicd-repo/; locally it is cloned once at the cicd_version pinned in

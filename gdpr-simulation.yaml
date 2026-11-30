@@ -36,3 +36,15 @@ erase:
       path: "/api/v1/events/{{event_id}}/"
       headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
     expect: [404]
+  - name: delete the message
+    request: {method: DELETE, path: "/api/v1/chats/{{chat_id}}/messages/{{message_id}}/", headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
+    expect: [204]
+  - name: delete the chat
+    request: {method: DELETE, path: "/api/v1/chats/{{chat_id}}/", headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
+    expect: [204]
+  - name: the persona's chat is gone after its deletion
+    request:
+      method: GET
+      path: "/api/v1/chats/{{chat_id}}/"
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+    expect: [404]

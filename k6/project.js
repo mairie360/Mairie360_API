@@ -548,10 +548,10 @@ export const scenarios = {
   list_rush: {
     executor: 'constant-arrival-rate',
     exec: 'listRushScenario',
-    startTime: '1m', // once the reads are at full load
+    startTime: '1m', // once the reads are at full load; the rushes of the modules follow one another
     rate: LIST_RUSH_RATE,
     timeUnit: '1s',
-    duration: '1m',
+    duration: '40s',
     preAllocatedVUs: 50,
     maxVUs: 200,
   },

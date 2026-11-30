@@ -91,20 +91,20 @@ async fn mair_688_each_user_has_their_own_budget_and_a_429_carries_retry_after()
 #[actix_web::test]
 async fn mair_688_the_429_is_documented_on_operations_inheriting_the_jwt_requirement() {
     use mairie360_api::endpoints::swagger::ApiDoc;
-    use utoipa::OpenApi;
 
     let spec = ApiDoc::openapi();
-    for (path, item) in &spec.paths.paths {
-        let operations = [&item.get, &item.put, &item.post, &item.delete, &item.patch];
-        for operation in operations.into_iter().flatten() {
-            let public = operation.security.as_ref().is_some_and(Vec::is_empty);
+    let mut checked = 0;
+    for (path, item) in spec["paths"].as_object().expect("paths") {
+        for (method, operation) in item.as_object().expect("operations") {
+            let public = operation["security"].as_array().is_some_and(Vec::is_empty);
             if !public && path.starts_with("/api/") {
                 assert!(
-                    operation.responses.responses.contains_key("429"),
-                    "{path} does not document the 429"
+                    operation["responses"]["429"].is_object(),
+                    "{method} {path} does not document the 429"
                 );
+                checked += 1;
             }
         }
     }
-    // The template has no business route yet: the loop is a guard for the ones a new API adds.
+    assert!(checked > 0, "no protected operation in the contract");
 }

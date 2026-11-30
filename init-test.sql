@@ -99,6 +99,22 @@ INSERT INTO event_members (event_id, user_id, validation_status)
 SELECT 21, u.id, 'validated' FROM (VALUES (1), (51)) AS u(id)
 WHERE NOT EXISTS (SELECT 1 FROM event_members m WHERE m.event_id = 21 AND m.user_id = u.id);
 
+-- Message: conversation 5 and message 118 are the ids of the path parameter examples of the spec
+-- (ZAP scans the chat handlers on real rows: the Admin and user 42 are members, the message has a
+-- reaction).
+INSERT INTO conversations (id, title, kind, created_by) VALUES (5, 'Service urbanisme', 'group', 1)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO conversation_members (conversation_id, user_id) VALUES (5, 1), (5, 42)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO messages (id, conversation_id, owner_id, content)
+VALUES (118, 5, 1, 'La réunion est décalée à 15h.')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO message_reactions (message_id, user_id, emoji) VALUES (118, 1, '👍')
+ON CONFLICT DO NOTHING;
+
 -- Explicit ids do not advance the SERIAL sequence: move it past the fixtures so users created
 -- later (Core_API, other fixtures) do not collide with them.
 SELECT setval(pg_get_serial_sequence('users', 'id'), GREATEST((SELECT MAX(id) FROM users), 1));
@@ -106,3 +122,5 @@ SELECT setval(pg_get_serial_sequence('projects', 'id'), GREATEST((SELECT MAX(id)
 SELECT setval(pg_get_serial_sequence('tasks', 'id'), GREATEST((SELECT MAX(id) FROM tasks), 1));
 SELECT setval(pg_get_serial_sequence('groups', 'id'), GREATEST((SELECT MAX(id) FROM groups), 1));
 SELECT setval(pg_get_serial_sequence('events', 'id'), GREATEST((SELECT MAX(id) FROM events), 1));
+SELECT setval(pg_get_serial_sequence('conversations', 'id'), GREATEST((SELECT MAX(id) FROM conversations), 1));
+SELECT setval(pg_get_serial_sequence('messages', 'id'), GREATEST((SELECT MAX(id) FROM messages), 1));

@@ -10,17 +10,20 @@
 // named by `exec`, re-exported below). When you add an endpoint, add its handler to the file of its
 // module and send its request through `request()` (raw `http.*` calls are not counted). This file
 // only composes them: the probes, two coverage sets (reads, writes), the scenarios and the
-// thresholds.
+// thresholds. A module with realtime routes also exports `realtimePaths` and `streamHandlers`: their
+// GET answers without the upgrade, so they get a coverage set and a slow scenario of their own.
 //
 // Scenarios on the volume seed of init-perf.sql:
 // - `reads`: the GET operations of every module, ramping up to the read VUs of the profile;
 // - `writes`: every other operation with the write VUs of the profile;
-// - one rush per module (`list_rush`, `calendar_rush`), one after the other, failing if k6 has to
-//   drop iterations (the API no longer keeps up).
+// - `stream`: the realtime routes, answered without the WebSocket upgrade;
+// - the scenarios of each module (its rush, and for Message the real sockets and the polling), the
+//   rushes one after the other, failing if k6 has to drop iterations (the API no longer keeps up).
 import { check, sleep } from 'k6';
 import { createCoverage, loadSpec } from '/coverage.js';
 import { PROFILE } from '/k6/common.js';
 import * as calendar from '/k6/calendar.js';
+import * as message from '/k6/message.js';
 import * as project from '/k6/project.js';
 
 // EdDSA JWT of the Admin (sub=1, seeded by liquibase), signed by performance_test.sh with the run's
@@ -35,7 +38,7 @@ const WRITE_BUDGET_MS = 500;
 
 const READ_METHODS = ['get', 'head', 'options'];
 
-const MODULES = { calendar, project };
+const MODULES = { calendar, message, project };
 
 /** The handlers of `kind` of every module; each one receives the `setup()` data of its own module. */
 function moduleHandlers(kind) {
@@ -55,13 +58,16 @@ function moduleOptions(key) {
   return Object.assign({}, ...Object.keys(MODULES).map((name) => MODULES[name][key] || {}));
 }
 
-/** The served spec restricted to the operations whose method passes `keep`. */
+/** The realtime paths of every module. */
+const REALTIME_PATHS = [].concat(...Object.keys(MODULES).map((name) => MODULES[name].realtimePaths || []));
+
+/** The served spec restricted to the operations whose method and path pass `keep`. */
 function specSubset(spec, keep) {
   const paths = {};
   for (const path of Object.keys(spec.paths)) {
     const kept = {};
     for (const method of Object.keys(spec.paths[path])) {
-      if (keep(method)) kept[method] = spec.paths[path][method];
+      if (keep(method, path)) kept[method] = spec.paths[path][method];
     }
     if (Object.keys(kept).length > 0) paths[path] = kept;
   }
@@ -78,8 +84,11 @@ const reads = createCoverage(
     },
     moduleHandlers('readHandlers'),
   ),
-  { spec: specSubset(spec, (method) => READ_METHODS.includes(method)) },
+  { spec: specSubset(spec, (method, path) => READ_METHODS.includes(method) && !REALTIME_PATHS.includes(path)) },
 );
+const stream = createCoverage(moduleHandlers('streamHandlers'), {
+  spec: specSubset(spec, (method, path) => READ_METHODS.includes(method) && REALTIME_PATHS.includes(path)),
+});
 const writes = createCoverage(moduleHandlers('writeHandlers'), {
   spec: specSubset(spec, (method) => !READ_METHODS.includes(method)),
 });
@@ -111,11 +120,18 @@ export const options = {
       vus: PROFILE.writeVus,
       duration: '3m20s',
     },
+    stream: {
+      executor: 'constant-vus',
+      exec: 'streamScenario',
+      vus: 1,
+      duration: '3m20s',
+    },
     ...moduleOptions('scenarios'),
   },
   thresholds: {
     ...reads.thresholds, // every operation exercised, no handler error (shared counters)
     ...latencyThresholds(reads, READ_BUDGET_MS),
+    ...latencyThresholds(stream, READ_BUDGET_MS),
     ...latencyThresholds(writes, WRITE_BUDGET_MS),
     ...moduleOptions('thresholds'),
     dropped_iterations: ['count==0'], // every rush kept its rate
@@ -150,6 +166,18 @@ export function writeScenario(data) {
   sleep(1);
 }
 
-// The `exec` functions of the module scenarios: k6 looks them up in this file.
+export function streamScenario(data) {
+  stream.run({ headers: ADMIN, data });
+  sleep(4);
+}
+
+// The `exec` functions of the module scenarios: k6 looks them up in this file. The ones that read
+// the `setup()` data get the part of their module.
 export const listRushScenario = project.listRushScenario;
 export const calendarRushScenario = calendar.calendarRushScenario;
+export const chatsRushScenario = message.chatsRushScenario;
+export const websocketScenario = message.websocketScenario;
+
+export function chatPollScenario(data) {
+  message.chatPollScenario(data.message);
+}

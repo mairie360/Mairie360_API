@@ -24,6 +24,8 @@ x-common-env: &common-env
   DB_PASSWORD: core-api-password
   CALENDAR_DB_USER: calendar_api
   CALENDAR_DB_PASSWORD: calendar-api-password
+  MESSAGE_DB_USER: message_api
+  MESSAGE_DB_PASSWORD: message-api-password
   PROJECT_DB_USER: project_api
   PROJECT_DB_PASSWORD: project-api-password
   DB_PORT: 5432
@@ -77,6 +79,7 @@ services:
       -Dallow_template_admin=true
       -Dcore_api_password=core-api-password
       -Dcalendar_api_password=calendar-api-password
+      -Dmessage_api_password=message-api-password
       -Dproject_api_password=project-api-password
     networks:
       - backend

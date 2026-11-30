@@ -87,3 +87,18 @@ risks:
       Audit trail of the accounts (users_audit_log): the database trigger copies the users row on every change, and only administrators read it. On erasure, anonymize_user() replaces the identity keys of the user's rows with a salted hash whose salt is never stored (the sha256: values of the findings). The 10-year retention declared in retention_policies is not applied by fn_apply_retention_policies yet, so the rows stay until then. Accepted for this release.
     date: 2026-11-25
     author: Quentintnrl
+  - fingerprint: 5715b33ffd36fc6169a6a21f  # conversations.title
+    reason: >-
+      Free text typed by agents (descriptions, comments, history, messages, event fields, titles): the platform cannot stop an agent from writing a name, an e-mail or a phone number there. The text is visible to the members of the resource (every agent for a public event). Erasure keeps it: anonymize_user() removes the author's identity and deletes only their private events, not names written in the text, and no retention rule covers these tables. Accepted for this release.
+    date: 2026-11-25
+    author: Quentintnrl
+  - fingerprint: 73ef32d3ee2267d09b1d2492  # messages.content
+    reason: >-
+      Free text typed by agents (descriptions, comments, history, messages, event fields, titles): the platform cannot stop an agent from writing a name, an e-mail or a phone number there. The text is visible to the members of the resource (every agent for a public event). Erasure keeps it: anonymize_user() removes the author's identity and deletes only their private events, not names written in the text, and no retention rule covers these tables. Accepted for this release.
+    date: 2026-11-25
+    author: Quentintnrl
+  - fingerprint: 0ca79d00a74fc5cf7393c694  # messaging_moderation_log.content
+    reason: >-
+      Moderation evidence (messaging_moderation_log): when an administrator deletes the message of someone else, the database keeps a copy of its content, free text typed by an agent that can name a person. Erasure keeps these records on purpose (the keep class of anonymize_user()) and no retention rule covers them; only administrators read them. Accepted for this release.
+    date: 2026-11-25
+    author: Quentintnrl
