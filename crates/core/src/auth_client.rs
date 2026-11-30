@@ -64,8 +64,18 @@ impl PasswordCheck {
     /// When one of them is missing or empty: the API must not start without a way to check a
     /// password, it would refuse every change that requires one.
     pub fn from_env() -> Result<Self, String> {
-        let base_url = required_env("AUTH_API_URL")?;
-        let token = required_env("INTERNAL_API_TOKEN")?;
+        Self::for_auth_api(
+            &required_env("AUTH_API_URL")?,
+            required_env("INTERNAL_API_TOKEN")?,
+        )
+    }
+
+    /// The checker that asks the authentication API at `base_url`, presenting `token`.
+    ///
+    /// # Errors
+    ///
+    /// When the HTTP client cannot be built.
+    pub fn for_auth_api(base_url: &str, token: String) -> Result<Self, String> {
         let client = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
