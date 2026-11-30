@@ -20,6 +20,7 @@ WORKDIR /usr/src/app
 # The workspace needs the manifest of every module crate: one line per `crates/<module>`.
 COPY Cargo.toml Cargo.lock ./
 COPY crates/calendar/Cargo.toml crates/calendar/Cargo.toml
+COPY crates/elearning/Cargo.toml crates/elearning/Cargo.toml
 COPY crates/message/Cargo.toml crates/message/Cargo.toml
 COPY crates/project/Cargo.toml crates/project/Cargo.toml
 RUN mkdir src && echo "fn main() {}" > src/main.rs && touch src/lib.rs \

@@ -25,6 +25,16 @@ x-common-env: &common-env
   DB_PASSWORD: core-api-password
   CALENDAR_DB_USER: calendar_api
   CALENDAR_DB_PASSWORD: calendar-api-password
+  ELEARNING_DB_USER: elearning_api
+  ELEARNING_DB_PASSWORD: elearning-api-password
+  # Attachments of the ELearning module: the API only signs URLs with these, it never calls S3, so
+  # throwaway credentials are enough in this stack.
+  S3_BUCKET: mairie360-elearning
+  S3_REGION: fr-par
+  S3_ENDPOINT: https://s3.fr-par.scw.cloud
+  S3_ACCESS_KEY: stack-access-key
+  S3_SECRET_KEY: stack-secret-key
+  S3_PRESIGN_TTL_SECS: 900
   MESSAGE_DB_USER: message_api
   MESSAGE_DB_PASSWORD: message-api-password
   PROJECT_DB_USER: project_api
@@ -83,6 +93,7 @@ services:
       -Dallow_template_admin=true
       -Dcore_api_password=core-api-password
       -Dcalendar_api_password=calendar-api-password
+      -Delearning_api_password=elearning-api-password
       -Dmessage_api_password=message-api-password
       -Dproject_api_password=project-api-password
     networks:

@@ -23,6 +23,7 @@ import { check, sleep } from 'k6';
 import { createCoverage, loadSpec } from '/coverage.js';
 import { PROFILE } from '/k6/common.js';
 import * as calendar from '/k6/calendar.js';
+import * as elearning from '/k6/elearning.js';
 import * as message from '/k6/message.js';
 import * as project from '/k6/project.js';
 
@@ -38,7 +39,7 @@ const WRITE_BUDGET_MS = 500;
 
 const READ_METHODS = ['get', 'head', 'options'];
 
-const MODULES = { calendar, message, project };
+const MODULES = { calendar, elearning, message, project };
 
 /** The handlers of `kind` of every module; each one receives the `setup()` data of its own module. */
 function moduleHandlers(kind) {
@@ -93,11 +94,15 @@ const writes = createCoverage(moduleHandlers('writeHandlers'), {
   spec: specSubset(spec, (method) => !READ_METHODS.includes(method)),
 });
 
+/** Operations a module gives a budget of their own (its `readBudgets`), in ms. */
+const OWN_BUDGETS_MS = moduleOptions('readBudgets');
+
 /** One `p(95)` threshold per operation (`op` tag) of `coverage`. */
 function latencyThresholds(coverage, budgetMs) {
   const thresholds = {};
   for (const operation of coverage.operations) {
-    thresholds[`http_req_duration{op:${operation.op}}`] = [`p(95)<${budgetMs}`];
+    const budget = OWN_BUDGETS_MS[operation.op] ?? budgetMs;
+    thresholds[`http_req_duration{op:${operation.op}}`] = [`p(95)<${budget}`];
   }
   return thresholds;
 }
@@ -176,6 +181,7 @@ export function streamScenario(data) {
 export const listRushScenario = project.listRushScenario;
 export const calendarRushScenario = calendar.calendarRushScenario;
 export const chatsRushScenario = message.chatsRushScenario;
+export const formationsRushScenario = elearning.formationsRushScenario;
 export const websocketScenario = message.websocketScenario;
 
 export function chatPollScenario(data) {

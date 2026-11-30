@@ -33,13 +33,33 @@ async fn admin_token() -> String {
 
 /// A list of each module, read as the seeded Admin.
 const PROJECTS: &str = "/api/v1/projects/";
+const FORMATIONS: &str = "/api/v1/formations/";
 const CHATS: &str = "/api/v1/chats/";
 const CALENDAR: &str = "/api/v1/calendar?start=2026-01-01T00:00:00Z&end=2026-01-31T00:00:00Z";
+
+/// A file storage that signs nothing: the lists read here never ask for an attachment.
+struct NoStorage;
+
+#[async_trait::async_trait]
+impl elearning_api::storage::FileStorage for NoStorage {
+    async fn presigned_view_url(
+        &self,
+        _key: &str,
+        _content_type: &str,
+    ) -> Result<String, elearning_api::storage::StorageError> {
+        unreachable!("no test of this file reads an attachment")
+    }
+}
+
+async fn elearning_as(role: &str) -> elearning_api::ElearningModule {
+    elearning_api::ElearningModule::new(state_as(role).await, std::sync::Arc::new(NoStorage))
+}
 
 /// Every module on the role of its former API.
 async fn own_roles() -> ModuleStates {
     ModuleStates {
         calendar: state_as("calendar_api").await,
+        elearning: elearning_as("elearning_api").await,
         message: message_api::MessageModule::idle(state_as("message_api").await),
         project: state_as("project_api").await,
     }
@@ -78,6 +98,10 @@ async fn mair_1233_a_module_runs_its_queries_as_its_own_role() {
     assert_eq!(get(PROJECTS, Some(own_roles().await)).await, StatusCode::OK);
     assert_eq!(get(CALENDAR, Some(own_roles().await)).await, StatusCode::OK);
     assert_eq!(get(CHATS, Some(own_roles().await)).await, StatusCode::OK);
+    assert_eq!(
+        get(FORMATIONS, Some(own_roles().await)).await,
+        StatusCode::OK
+    );
 }
 
 /// Without a state of its own a module would run as the server's role, which Postgres refuses:
@@ -100,11 +124,16 @@ async fn mair_1233_the_message_module_needs_its_own_states() {
 async fn mair_1233_a_module_on_the_role_of_another_is_refused_by_postgres() {
     let swapped = ModuleStates {
         calendar: state_as("project_api").await,
-        message: message_api::MessageModule::idle(state_as("calendar_api").await),
+        elearning: elearning_as("calendar_api").await,
+        message: message_api::MessageModule::idle(state_as("elearning_api").await),
         project: state_as("message_api").await,
     };
     assert_eq!(
         get(PROJECTS, Some(swapped.clone())).await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(
+        get(FORMATIONS, Some(swapped.clone())).await,
         StatusCode::INTERNAL_SERVER_ERROR
     );
     assert_eq!(
@@ -129,6 +158,10 @@ fn mair_1233_the_contract_holds_every_operation_of_the_modules() {
         (
             "calendar",
             serde_json::to_value(calendar_api::endpoints::swagger::ApiDoc::openapi()),
+        ),
+        (
+            "elearning",
+            serde_json::to_value(elearning_api::endpoints::swagger::ApiDoc::openapi()),
         ),
         (
             "message",
@@ -181,6 +214,12 @@ fn mair_1233_module_searches_sit_under_their_domain() {
     assert!(paths.contains_key("/api/v1/projects/search"));
     assert!(paths.contains_key("/api/v1/calendar/search"));
     assert!(paths.contains_key("/api/v1/chats/search"));
+    assert!(paths.contains_key("/api/v1/formations/search"));
+    // ELearning's administration left `/api/v1/admin/users` to Core.
+    assert!(paths.contains_key("/api/v1/admin/elearning/users/"));
+    assert!(!paths
+        .keys()
+        .any(|path| path.starts_with("/api/v1/admin/users")));
     assert!(!paths.contains_key("/api/v1/search"));
     assert!(paths.contains_key("/health") && paths.contains_key("/ready"));
     assert_eq!(spec["info"]["title"], "Mairie 360 API");

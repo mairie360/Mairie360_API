@@ -275,3 +275,46 @@ steps:
   - name: delete the chat
     request: {method: DELETE, path: "/api/v1/chats/{{chat_id}}/", headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
     expect: [204]
+  # --- ELearning module ---
+  - name: list the agents with a refused page size (deliberate error, query string)
+    request: {method: GET, path: "/api/v1/admin/elearning/users/?limit={{marker.last_name}}", headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
+    expect: [400]
+  - name: list the agents with a refused offset (deliberate error, query string)
+    request: {method: GET, path: "/api/v1/admin/elearning/users/?offset={{marker.email}}", headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
+    expect: [400]
+  - name: list the formations with a refused details flag (deliberate error, query string)
+    request: {method: GET, path: "/api/v1/admin/elearning/formations/?details={{marker.first_name}}", headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
+    expect: [400]
+  - name: list the agents
+    request: {method: GET, path: /api/v1/admin/elearning/users/, headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
+  - name: enrol an agent given by a value of the wrong type (deliberate error)
+    request:
+      method: POST
+      path: /api/v1/admin/elearning/formations/4/
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {user_id: "{{marker.email}}"}
+    expect: [400]
+  - name: enrol an agent with an unknown field holding the marker (deliberate error)
+    request:
+      method: POST
+      path: /api/v1/admin/elearning/formations/999999/
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {user_id: 2, comment: "{{marker.first_name}} {{marker.last_name}} {{marker.phone}}"}
+    expect: [400]
+  - name: enrol an agent in a formation that does not exist (deliberate error)
+    request:
+      method: POST
+      path: /api/v1/admin/elearning/formations/999999/
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {user_id: 2}
+    expect: [404]
+  - name: enrol agent 2 in formation 4
+    request:
+      method: POST
+      path: /api/v1/admin/elearning/formations/4/
+      headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}
+      json: {user_id: 2}
+  - name: read the enrolment
+    request: {method: GET, path: /api/v1/admin/elearning/users/2/4/, headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}
+  - name: remove the enrolment
+    request: {method: DELETE, path: /api/v1/admin/elearning/users/2/4/, headers: {Authorization: "Bearer {{env.ADMIN_JWT}}"}}

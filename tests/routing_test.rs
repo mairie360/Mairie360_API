@@ -1,6 +1,9 @@
+mod common;
+
 use actix_web::{http::Method, test, web, App, HttpResponse};
 use mairie360_api::endpoints::swagger::ApiDoc;
 use mairie360_api::endpoints::{config, health};
+use mairie360_api_lib::state::AppState;
 
 // Every operation published in the OpenAPI contract (the one the `@mairie360/<name>-api-openapi` package is
 // generated from) must hit an actix route that is really mounted, the way `main.rs` mounts them. No database
@@ -9,8 +12,13 @@ use mairie360_api::endpoints::{config, health};
 // trailing slash (`path = ""` instead of `path = "/"` under a nest without one).
 #[actix_web::test]
 async fn every_published_operation_is_routed() {
+    // The `AdminMiddleware` in front of the administration routes reads the state of the
+    // application before anything else: it gets the shared test database (Redis is absent, its
+    // failures are silent). A request without JWT never reaches SQL.
+    let state = AppState::new("redis://127.0.0.1:1".to_owned(), common::api_db_url().await).await;
     let app = test::init_service(
         App::new()
+            .app_data(web::Data::new(state))
             .service(health::health)
             .service(health::ready)
             .service(web::scope("/api").configure(config))
@@ -45,9 +53,13 @@ async fn every_published_operation_is_routed() {
                 .method(method.clone())
                 .uri(&uri)
                 .to_request();
-            let response = test::call_service(&app, request).await;
+            // A middleware rejection (401/403) comes back as an `Err`: the route exists.
+            let status = match test::try_call_service(&app, request).await {
+                Ok(response) => response.status(),
+                Err(error) => error.as_response_error().status_code(),
+            };
             checked += 1;
-            if response.status().as_u16() == 418 {
+            if status.as_u16() == 418 {
                 unrouted.push(format!("{method} {template}"));
             }
         }
