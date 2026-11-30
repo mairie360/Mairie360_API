@@ -598,6 +598,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "calendar_api"
+version = "0.1.0"
+dependencies = [
+ "actix-web",
+ "async-trait",
+ "chrono",
+ "futures-util",
+ "jsonwebtoken",
+ "log",
+ "mairie360_api_lib",
+ "once_cell",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "utoipa",
+ "utoipa-swagger-ui",
+ "yaml_serde",
+]
+
+[[package]]
 name = "cc"
 version = "1.2.56"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2288,6 +2311,7 @@ name = "mairie360_api"
 version = "0.1.0"
 dependencies = [
  "actix-web",
+ "calendar_api",
  "jsonwebtoken",
  "log",
  "mairie360_api_lib",

@@ -19,6 +19,7 @@ WORKDIR /usr/src/app
 # `--locked`: build exactly the reviewed `Cargo.lock`, fail instead of resolving new versions.
 # The workspace needs the manifest of every module crate: one line per `crates/<module>`.
 COPY Cargo.toml Cargo.lock ./
+COPY crates/calendar/Cargo.toml crates/calendar/Cargo.toml
 COPY crates/project/Cargo.toml crates/project/Cargo.toml
 RUN mkdir src && echo "fn main() {}" > src/main.rs && touch src/lib.rs \
     && for crate in crates/*; do mkdir "$crate/src" && touch "$crate/src/lib.rs"; done \

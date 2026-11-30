@@ -8,6 +8,7 @@ use crate::modules::ModuleStates;
 /// modules read the state of the application, which is enough for the tests that only route.
 pub fn config(cfg: &mut web::ServiceConfig, states: Option<&ModuleStates>) {
     cfg.service(web::scope("/v1").configure(|cfg| {
+        calendar_api::endpoints::mount(cfg, states.map(|states| &states.calendar));
         project_api::endpoints::mount(cfg, states.map(|states| &states.project));
     }));
 }

@@ -38,14 +38,18 @@ impl Connection {
 /// The state of every module, built once at startup and shared by the workers.
 #[derive(Clone)]
 pub struct ModuleStates {
+    /// Events, their members and the calendar view, as `calendar_api`.
+    pub calendar: web::Data<AppState>,
     /// Projects, tasks, statuses, templates and members, as `project_api`.
     pub project: web::Data<AppState>,
 }
 
 impl ModuleStates {
-    /// One pool per module, from `PROJECT_DB_USER` / `PROJECT_DB_PASSWORD`.
+    /// One pool per module, from `<MODULE>_DB_USER` / `<MODULE>_DB_PASSWORD` (`CALENDAR_...`,
+    /// `PROJECT_...`).
     pub async fn from_env(connection: &Connection) -> Self {
         Self {
+            calendar: connection.state_as("CALENDAR").await,
             project: connection.state_as("PROJECT").await,
         }
     }
@@ -53,6 +57,9 @@ impl ModuleStates {
     /// Every module with its name, for the checks that walk them (readiness, startup).
     #[must_use]
     pub fn named(&self) -> Vec<(&'static str, &AppState)> {
-        vec![("project", self.project.get_ref())]
+        vec![
+            ("calendar", self.calendar.get_ref()),
+            ("project", self.project.get_ref()),
+        ]
     }
 }

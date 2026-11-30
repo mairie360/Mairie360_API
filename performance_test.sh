@@ -22,14 +22,14 @@ echo "==> API image under test: $IMAGE_REF"
 # it like Core signs them (MAIR-680, test_secrets.sh).
 # shellcheck source=test_secrets.sh
 source "$(dirname "$0")/test_secrets.sh" || exit 1
-# Tokens of the seeded callers of load-test.js (k6 cannot sign Ed25519): the plain users 2 and 3
+# Tokens of the seeded callers of the k6 handlers (k6 cannot sign Ed25519): the Admin, users 2, 3 and 4
 # (init-test.sql) and the agents and Responsables of init-perf.sql. Keep the ranges in step with the
-# top of load-test.js.
+# top of the k6/<module>.js files.
 JWT_TOKENS_FILE="$(mktemp --suffix=.json)"
 chmod 644 "$JWT_TOKENS_FILE"  # read by the k6 container user
 export JWT_TOKENS_FILE
 echo "==> Signing the k6 callers' tokens..."
-sign_jwt_file "$JWT_TOKENS_FILE" user 7200 2 3 $(seq 100001 102000) $(seq 103001 103100) || exit 1
+sign_jwt_file "$JWT_TOKENS_FILE" user 7200 1 2 3 4 $(seq 100001 102000) $(seq 103001 103100) $(seq 300001 302000) || exit 1
 
 # Shared CI test files (OpenAPI coverage gate, MAIR-194: ZAP hook and k6 coverage module). CI
 # checks mairie360/CICD out as cicd-repo/; locally it is cloned once at the cicd_version pinned in

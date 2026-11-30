@@ -47,7 +47,21 @@ seeds into `init-test.sql` / `init-perf.sql`. `swagger.rs::merge_module` panics 
 document the same path or two different schemas under one name: rename, never ignore.
 
 Modules taken over so far: **Project** (`crates/project`, role `project_api`; its search moved from
-`/api/v1/search` to `/api/v1/projects/search`).
+`/api/v1/search` to `/api/v1/projects/search`) and **Calendar** (`crates/calendar`, role
+`calendar_api`; its search moved to `/api/v1/calendar/search`, and `/calendar` is now a scope
+holding the calendar view and that search).
+
+Every former API documented a `global_search` operation and `GlobalSearch*` schemas of its own
+shape: a module names them after itself in the merged contract (`#[schema(as = CalendarSearchItem)]`,
+`operation_id = "search_calendar"`); `tests/mair_1233_modules_test.rs` refuses a duplicate
+`operationId`.
+
+Shared test accounts (`init-test.sql`): user 1 Admin, users 2 and 3 plain `User`, user 4
+`Responsable` (`jwt_responsable` in newman, `RESPONSABLE_ID` in k6). A module whose former API
+seeded the same ids with other roles is remapped to these when it is taken over (Calendar's
+Responsable was user 3). The k6 handlers live in `k6/<module>.js` and are composed by
+`load-test.js`; the GDPR marker, journey and erase steps of a module are appended to the shared
+`gdpr-*.yaml` files.
 
 ## Commands
 

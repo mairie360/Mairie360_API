@@ -67,9 +67,42 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO group_members (group_id, user_id) VALUES (4, 1)
 ON CONFLICT DO NOTHING;
 
+-- Calendar: user 51 and event 21 are the ids of the path parameter examples of the spec (ZAP scans
+-- the event handlers on a real event, the Admin and user 51 assigned). Group 1000 is shared by
+-- user 2 and the Responsable (user 4), owned by user 2: an event created by user 2 with user 4 as
+-- participant goes through the validation circuit (events of a plain User are created `pending`).
+INSERT INTO users (id, first_name, last_name, email, password, status, is_archived)
+VALUES
+    (51, 'Amina', 'Bensaïd', 'amina.bensaid@mairie360.fr',
+     '$argon2id$v=19$m=19456,t=2,p=1$/iKF9PbiDRDs4EKPjlIIhg$UKx9vfwwps250mEP/bYp63CXbEnQGULeUAhDq+az9Aw',
+     'active', FALSE)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO user_roles (user_id, role_id)
+SELECT 51, r.id FROM roles r WHERE r.name = 'User'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO groups (id, owner_id, name, description)
+VALUES (1000, 2, 'k6 validation circuit', 'Shared by the event creator and the Responsable validating it')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO group_members (group_id, user_id) VALUES (1000, 2), (1000, 4)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO events (id, name, description, start_date, end_date, visibility, category, location,
+                    created_by, owner_id, approval_status)
+VALUES (21, 'Conseil municipal', 'Ordre du jour envoyé une semaine avant', '2026-10-05 18:00:00+00',
+        '2026-10-05 20:00:00+00', 'public', 'meeting', 'Salle du conseil', 1, 1, 'validated')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO event_members (event_id, user_id, validation_status)
+SELECT 21, u.id, 'validated' FROM (VALUES (1), (51)) AS u(id)
+WHERE NOT EXISTS (SELECT 1 FROM event_members m WHERE m.event_id = 21 AND m.user_id = u.id);
+
 -- Explicit ids do not advance the SERIAL sequence: move it past the fixtures so users created
 -- later (Core_API, other fixtures) do not collide with them.
 SELECT setval(pg_get_serial_sequence('users', 'id'), GREATEST((SELECT MAX(id) FROM users), 1));
 SELECT setval(pg_get_serial_sequence('projects', 'id'), GREATEST((SELECT MAX(id) FROM projects), 1));
 SELECT setval(pg_get_serial_sequence('tasks', 'id'), GREATEST((SELECT MAX(id) FROM tasks), 1));
 SELECT setval(pg_get_serial_sequence('groups', 'id'), GREATEST((SELECT MAX(id) FROM groups), 1));
+SELECT setval(pg_get_serial_sequence('events', 'id'), GREATEST((SELECT MAX(id) FROM events), 1));

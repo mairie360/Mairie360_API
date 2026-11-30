@@ -18,6 +18,7 @@ WORKDIR /usr/src/mairie360
 # --- DEPENDENCY CACHE ---
 # The workspace needs the manifest of every module crate: one line per `crates/<module>`.
 COPY --chown=dev:dev Cargo.toml Cargo.lock ./
+COPY --chown=dev:dev crates/calendar/Cargo.toml crates/calendar/Cargo.toml
 COPY --chown=dev:dev crates/project/Cargo.toml crates/project/Cargo.toml
 RUN mkdir src && echo "fn main() {}" > src/main.rs \
     && for crate in crates/*; do mkdir "$crate/src" && touch "$crate/src/lib.rs"; done
