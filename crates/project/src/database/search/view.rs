@@ -5,6 +5,7 @@ use utoipa::ToSchema;
 
 /// What a global search result is.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+#[schema(as = ProjectSearchKind)]
 #[serde(rename_all = "snake_case")]
 pub enum GlobalSearchKind {
     /// A project; `id` is reusable in `GET /api/v1/projects/{id}`.
@@ -15,6 +16,7 @@ pub enum GlobalSearchKind {
 
 /// One result of the global search.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+#[schema(as = ProjectSearchItem)]
 pub struct GlobalSearchItem {
     pub kind: GlobalSearchKind,
     /// Id of the project or of the task.

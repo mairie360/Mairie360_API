@@ -49,6 +49,7 @@ async fn trigger_global_search(
 #[utoipa::path(
     get,
     path = "",
+    operation_id = "search_projects",
     summary = "Search the projects and tasks (global search)",
     description = "Project's part of the global search of the shared header: every module \
                    answers a search of its own with the same shape, and `GET /api/v1/search` \

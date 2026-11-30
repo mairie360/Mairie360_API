@@ -130,3 +130,27 @@ fn mair_1233_module_searches_sit_under_their_domain() {
         .count();
     assert!(probe_tags <= 1, "the probes tag is documented once");
 }
+
+/// The contract package names one client function per `operationId`: two modules documenting the
+/// same one (every former API had a `global_search`) would shadow each other.
+#[core::prelude::v1::test]
+fn mair_1233_operation_ids_are_unique() {
+    let spec = spec();
+    let mut seen = std::collections::BTreeMap::new();
+    let mut duplicates = Vec::new();
+    for (path, operations) in spec["paths"].as_object().expect("paths") {
+        for (method, operation) in operations.as_object().expect("operations") {
+            let id = operation["operationId"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{method} {path} has no operationId"))
+                .to_owned();
+            if let Some(first) = seen.insert(id.clone(), format!("{method} {path}")) {
+                duplicates.push(format!("{id}: {first} and {method} {path}"));
+            }
+        }
+    }
+    assert!(
+        duplicates.is_empty(),
+        "duplicate operationIds: {duplicates:#?}"
+    );
+}
