@@ -135,3 +135,27 @@ fn mair_741_every_image_runs_on_debian_13() {
         }
     }
 }
+
+/// Both images build the dependencies against empty module libraries, then copy the real sources,
+/// whose dates are older than that build: unless the crate roots are touched, cargo keeps the
+/// empty libraries and the server fails to compile against its modules.
+#[test]
+fn mair_1233_sources_are_touched_after_the_dependency_cache() {
+    for file in ["Dockerfile", "development.Dockerfile"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+        let content = std::fs::read_to_string(&path).expect("cannot read the Dockerfile");
+        let stub = content
+            .find("touch \"$crate/src/lib.rs\"")
+            .unwrap_or_else(|| panic!("{file} must build its dependencies on empty libraries"));
+        let refresh = content
+            .rfind("touch src/main.rs src/lib.rs crates/*/src/lib.rs")
+            .unwrap_or_else(|| panic!("{file} must touch the crate roots after copying them"));
+        let copy = content[..refresh]
+            .rfind("COPY")
+            .unwrap_or_else(|| panic!("{file} must copy the sources before touching them"));
+        assert!(
+            stub < copy,
+            "{file}: the touch must follow the copy of the real sources, itself after the cache"
+        );
+    }
+}
