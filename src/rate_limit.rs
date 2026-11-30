@@ -43,7 +43,158 @@ pub struct RouteBudget {
 
 /// The routes whose needs differ from the default budget. Add a line here, with the reason, when
 /// a route must be tighter (costly, sensitive) or looser (polled by every client) than the others.
-pub const ROUTE_BUDGETS: &[RouteBudget] = &[];
+/// Estimates of use agreed on 2026-11-30, not measurements: adjust a line when the real traffic
+/// says otherwise. The sign-in, password and second-factor routes are not here on purpose: Core
+/// limits them itself per address and per account, finer than a budget per route.
+pub const ROUTE_BUDGETS: &[RouteBudget] = &[
+    // Costly or sensitive: rare in real use, heavy or irreversible when they run.
+    // Full GDPR export of an account.
+    RouteBudget {
+        route: "GET /api/v1/user/me/export",
+        per_second: 1,
+        burst: 2,
+    },
+    // Full GDPR export of an account.
+    RouteBudget {
+        route: "GET /api/v1/admin/users/{}/export",
+        per_second: 1,
+        burst: 2,
+    },
+    // Irreversible erasure.
+    RouteBudget {
+        route: "POST /api/v1/admin/users/{}/erase",
+        per_second: 1,
+        burst: 2,
+    },
+    // Mass deletion.
+    RouteBudget {
+        route: "POST /api/v1/projects/bulk-delete/",
+        per_second: 1,
+        burst: 3,
+    },
+    // E-mails agents.
+    RouteBudget {
+        route: "POST /api/v1/admin/elearning/formations/{}/reminders/",
+        per_second: 1,
+        burst: 2,
+    },
+    // Builds a PDF.
+    RouteBudget {
+        route: "GET /api/v1/formations/{}/certificate/",
+        per_second: 2,
+        burst: 5,
+    },
+    // Builds the PDFs of a year.
+    RouteBudget {
+        route: "GET /api/v1/formations/certificates/",
+        per_second: 2,
+        burst: 5,
+    },
+    // Aggregates every enrolment.
+    RouteBudget {
+        route: "GET /api/v1/admin/elearning/stats/",
+        per_second: 2,
+        burst: 5,
+    },
+    // File upload.
+    RouteBudget {
+        route: "PUT /api/v1/user/me/photo",
+        per_second: 1,
+        burst: 3,
+    },
+    // An administrator resets an account.
+    RouteBudget {
+        route: "PATCH /api/v1/admin/users/{}/password",
+        per_second: 2,
+        burst: 5,
+    },
+    // An administrator resets an account.
+    RouteBudget {
+        route: "DELETE /api/v1/admin/users/{}/2fa",
+        per_second: 2,
+        burst: 5,
+    },
+    // One-off security action.
+    RouteBudget {
+        route: "POST /api/v1/sessions/revoke-others",
+        per_second: 1,
+        burst: 3,
+    },
+    // Searches: typed live, a `LIKE` in the database each time.
+    // Five searches per call.
+    RouteBudget {
+        route: "GET /api/v1/search",
+        per_second: 5,
+        burst: 10,
+    },
+    // Search as you type.
+    RouteBudget {
+        route: "GET /api/v1/user/search",
+        per_second: 10,
+        burst: 20,
+    },
+    // Search as you type.
+    RouteBudget {
+        route: "GET /api/v1/projects/search",
+        per_second: 10,
+        burst: 20,
+    },
+    // Search as you type.
+    RouteBudget {
+        route: "GET /api/v1/calendar/search",
+        per_second: 10,
+        burst: 20,
+    },
+    // Search as you type.
+    RouteBudget {
+        route: "GET /api/v1/chats/search",
+        per_second: 10,
+        burst: 20,
+    },
+    // Search as you type.
+    RouteBudget {
+        route: "GET /api/v1/formations/search",
+        per_second: 10,
+        burst: 20,
+    },
+    // Search as you type.
+    RouteBudget {
+        route: "GET /api/v1/chats/{}/search/",
+        per_second: 10,
+        burst: 20,
+    },
+    // Directory search.
+    RouteBudget {
+        route: "GET /api/v1/user/",
+        per_second: 10,
+        burst: 20,
+    },
+    // Polled by the fronts all along: looser than the default.
+    // Counter of the header.
+    RouteBudget {
+        route: "GET /api/v1/chats/unread/",
+        per_second: 30,
+        burst: 60,
+    },
+    // Chat list, polled since a cursor.
+    RouteBudget {
+        route: "GET /api/v1/chats/",
+        per_second: 30,
+        burst: 60,
+    },
+    // Messages of a chat, polled since a cursor.
+    RouteBudget {
+        route: "GET /api/v1/chats/{}/",
+        per_second: 30,
+        burst: 60,
+    },
+    // Acknowledged at each opening.
+    RouteBudget {
+        route: "POST /api/v1/chats/{}/read/",
+        per_second: 30,
+        burst: 60,
+    },
+];
 
 /// Above this many tracked budgets, the ones back to full are forgotten.
 const MAX_TRACKED_KEYS: usize = 50_000;

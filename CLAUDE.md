@@ -102,7 +102,9 @@ user, or the address of an anonymous caller) has one budget **per route**, a rou
 and a path whose ids are replaced by `{}` (`GET /api/v1/projects/{}/tasks/{}/`). Every route gets
 the default budget (`RATE_LIMIT_PER_SECOND`, default 20, bursts of `RATE_LIMIT_BURST`, default 50;
 `0` disables the limiter, which the load, scan and replay stacks do), and `ROUTE_BUDGETS` gives a
-route a budget of its own when its needs differ: add a line there with the reason. The contract
+route a budget of its own when its needs differ (costly or sensitive routes are tighter, searches
+somewhat tighter, the chat routes the fronts poll looser): add a line there with the reason;
+`tests/mair_1233_modules_test.rs` refuses a budget whose route is not in the contract. The contract
 documents the `429` on every protected operation that does not document its own.
 
 **Global search** (`src/endpoints/v1/search.rs`): `GET /api/v1/search` asks the search of every

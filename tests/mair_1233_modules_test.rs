@@ -367,3 +367,46 @@ async fn mair_1233_the_global_search_names_a_module_that_cannot_search() {
         .collect();
     assert!(!kinds.contains(&"project") && !kinds.contains(&"task"));
 }
+
+/// Every route given a budget of its own is an operation of the contract: a renamed or removed
+/// route would otherwise keep a budget nobody uses, and silently fall back to the default one.
+#[core::prelude::v1::test]
+fn mair_1233_every_route_budget_names_an_operation_of_the_contract() {
+    let spec = spec();
+    let mut operations = std::collections::BTreeSet::new();
+    for (path, methods) in spec["paths"].as_object().expect("paths") {
+        let mut route_path = String::new();
+        let mut in_parameter = false;
+        for character in path.chars() {
+            match character {
+                '{' => {
+                    in_parameter = true;
+                    route_path.push_str("{}");
+                }
+                '}' => in_parameter = false,
+                other if !in_parameter => route_path.push(other),
+                _ => {}
+            }
+        }
+        for method in methods.as_object().expect("operations").keys() {
+            operations.insert(format!("{} {route_path}", method.to_uppercase()));
+        }
+    }
+    let unknown: Vec<&str> = mairie360_api::rate_limit::ROUTE_BUDGETS
+        .iter()
+        .map(|budget| budget.route)
+        .filter(|route| !operations.contains(*route))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "budgets of routes the contract does not have: {unknown:?}"
+    );
+    let mut seen = std::collections::BTreeSet::new();
+    for budget in mairie360_api::rate_limit::ROUTE_BUDGETS {
+        assert!(
+            seen.insert(budget.route),
+            "{} has two budgets",
+            budget.route
+        );
+    }
+}
