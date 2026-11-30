@@ -39,7 +39,7 @@ use crate::endpoints::v1::events::id::participation::view::UpdateParticipationVi
             description = "Malformed JSON body, unknown field, `event_id` not an integer, or unknown status. A body error names the faulty field (`body` for the whole object).",
             body = String,
             content_type = "text/plain",
-            example = json!("Invalid `status`: unknown variant `maybe`, expected `accepted` or `declined`.")
+            example = json!("Invalid `status`: unknown variant, expected `accepted` or `declined`.")
         ),
         (
             status = 401,
