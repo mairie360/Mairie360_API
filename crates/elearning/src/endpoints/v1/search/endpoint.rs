@@ -38,6 +38,25 @@ impl ResponseError for SearchError {
     }
 }
 
+/// This module's part of the global search of the single API (`GET /api/v1/search`): what its own
+/// search route answers for `term`, as JSON items. `None` when the search failed (the cause is
+/// already logged).
+pub async fn search_items(
+    state: web::Data<AppState>,
+    caller_id: u64,
+    term: &str,
+    limit: u64,
+) -> Option<Vec<serde_json::Value>> {
+    let view = GlobalSearchQueryView::new(caller_id, &like_escape(term), limit);
+    let items: Vec<GlobalSearchItem> = state
+        .get_smart_db()
+        .fetch_all(&view)
+        .await
+        .map_err(|error| tracing::error!("global_search: {error:?}"))
+        .ok()?;
+    serde_json::to_value(items).ok()?.as_array().cloned()
+}
+
 #[utoipa::path(
     get,
     path = "",

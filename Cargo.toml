@@ -11,6 +11,8 @@ edition = "2021"
 
 [dependencies]
 actix-web = "4"
+# Per-route rate limiter (same version as the one mairie360_api_lib builds its limiter on).
+governor = "0.10"
 calendar_api = { path = "crates/calendar" }
 core_api = { path = "crates/core" }
 elearning_api = { path = "crates/elearning" }

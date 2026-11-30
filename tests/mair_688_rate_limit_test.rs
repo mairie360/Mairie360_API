@@ -1,5 +1,5 @@
-// The `/api` scope is limited per user by the lib's limiter, mounted like `main.rs` (token checked
-// first, then the budget). The template has no business endpoint, so a probe route stands for it.
+// The `/api` scope is limited per caller and per route (`rate_limit`), mounted like `main.rs` (token
+// checked first, then the budget). Probe routes stand for the business ones.
 
 mod common;
 #[allow(dead_code)]
@@ -9,9 +9,8 @@ use std::num::NonZeroU32;
 
 use actix_web::middleware::from_fn;
 use actix_web::{get, http::StatusCode, test, web, App, HttpResponse};
-use mairie360_api_lib::security::{
-    rate_limit_middleware, AuthenticatedUser, JwtMiddleware, RateLimitConfig, RateLimiter,
-};
+use mairie360_api::rate_limit::{route_rate_limit, RouteLimiter};
+use mairie360_api_lib::security::{AuthenticatedUser, JwtMiddleware, RateLimitConfig};
 use mairie360_api_lib::state::AppState;
 use mairie360_api_lib::test_setup::queries_setup::{get_shared_db, ADMIN_ID, GROUP_OWNER_ID};
 
@@ -26,12 +25,21 @@ async fn whoami(user: AuthenticatedUser) -> HttpResponse {
     HttpResponse::Ok().body(user.id.to_string())
 }
 
-fn limiter(burst: u32) -> RateLimiter {
-    RateLimiter::new(RateLimitConfig {
-        per_second: NonZeroU32::MIN,
-        burst: NonZeroU32::new(burst).unwrap(),
-        trust_forwarded: false,
-    })
+/// Another route of the same scope, with a budget of its own.
+#[get("/v1/other/{id}/")]
+async fn other(user: AuthenticatedUser) -> HttpResponse {
+    HttpResponse::Ok().body(user.id.to_string())
+}
+
+fn limiter(burst: u32) -> RouteLimiter {
+    RouteLimiter::new(
+        RateLimitConfig {
+            per_second: NonZeroU32::MIN,
+            burst: NonZeroU32::new(burst).unwrap(),
+            trust_forwarded: false,
+        },
+        &[],
+    )
 }
 
 #[actix_web::test]
@@ -46,9 +54,10 @@ async fn mair_688_each_user_has_their_own_budget_and_a_429_carries_retry_after()
             .app_data(limiter(2))
             .service(
                 web::scope("/api")
-                    .wrap(from_fn(rate_limit_middleware))
+                    .wrap(from_fn(route_rate_limit))
                     .wrap(JwtMiddleware)
-                    .service(whoami),
+                    .service(whoami)
+                    .service(other),
             ),
     )
     .await;
@@ -86,6 +95,36 @@ async fn mair_688_each_user_has_their_own_budget_and_a_429_carries_retry_after()
         test::call_service(&app, get(bob)).await.status(),
         StatusCode::OK
     );
+
+    // MAIR-1233: the budget is per route. The limited user still reaches another route, whose
+    // rows share one budget (`/other/1/` and `/other/2/` are the same route).
+    let get_other = |id: u32| {
+        test::TestRequest::get()
+            .uri(&format!("/api/v1/other/{id}/"))
+            .insert_header(("Authorization", format!("Bearer {}", core_token(admin))))
+            .to_request()
+    };
+    assert_eq!(
+        test::call_service(&app, get_other(1)).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        test::call_service(&app, get_other(2)).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        test::call_service(&app, get_other(3)).await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // An encoded id reaches the same route: it does not get a fresh budget.
+    let encoded = test::TestRequest::get()
+        .uri("/api/v1/other/%34/")
+        .insert_header(("Authorization", format!("Bearer {}", core_token(admin))))
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, encoded).await.status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
 }
 
 #[actix_web::test]
@@ -97,10 +136,7 @@ async fn mair_688_the_429_is_documented_on_operations_inheriting_the_jwt_require
     for (path, item) in spec["paths"].as_object().expect("paths") {
         for (method, operation) in item.as_object().expect("operations") {
             let public = operation["security"].as_array().is_some_and(Vec::is_empty);
-            // The Core module limits its routes one by one and documents the `429` of each.
-            let route_limited =
-                mairie360_api::rate_limit::has_route_limits(&path.replace(['{', '}'], ""));
-            if !public && path.starts_with("/api/") && !route_limited {
+            if !public && path.starts_with("/api/") {
                 assert!(
                     operation["responses"]["429"].is_object(),
                     "{method} {path} does not document the 429"

@@ -50,6 +50,27 @@ async fn trigger_global_search(
     Ok(GlobalSearchResultView { items })
 }
 
+/// This module's part of the global search of the single API (`GET /api/v1/search`): what its own
+/// search route answers for `term`, as JSON items. `None` when the search failed (the cause is
+/// already logged).
+pub async fn search_items(
+    state: web::Data<AppState>,
+    caller_id: u64,
+    term: &str,
+    limit: u64,
+) -> Option<Vec<serde_json::Value>> {
+    let result = trigger_global_search(state, caller_id, SearchQuery::of(term, limit))
+        .await
+        .ok()?;
+    let json = serde_json::to_value(result).ok()?;
+    Some(
+        json.get("items")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+    )
+}
+
 #[utoipa::path(
     get,
     path = "",

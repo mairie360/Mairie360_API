@@ -17,11 +17,11 @@ use mairie360_api::endpoints::{config_with, health};
 use mairie360_api::modules::{Connection, ModuleStates};
 use mairie360_api::request_log::request_logger;
 
-use mairie360_api::rate_limit::module_rate_limit;
+use mairie360_api::rate_limit::{route_rate_limit, RouteLimiter};
 use mairie360_api_lib::env_manager::{get_critical_env_var, get_env_var};
 use mairie360_api_lib::logging::telemetry::{init_telemetry, TracingLogger};
 use mairie360_api_lib::request_log::{hide_query, restore_query, RedactedRootSpanBuilder};
-use mairie360_api_lib::security::{JwtMiddleware, RateLimiter};
+use mairie360_api_lib::security::JwtMiddleware;
 use mairie360_api_lib::state::AppState;
 
 use utoipa_swagger_ui::SwaggerUi;
@@ -81,8 +81,9 @@ async fn main() -> std::io::Result<()> {
     let docs_enabled = api_docs_enabled(get_env_var(API_DOCS_ENABLED).as_deref());
     tracing::info!(docs_enabled, "Swagger UI and OpenAPI document served");
 
-    // One limiter for every worker (counters are per pod). `RATE_LIMIT_PER_SECOND=0` disables it.
-    let rate_limiter = RateLimiter::from_env();
+    // One limiter for every worker (counters are per pod): a budget per caller and per route, see
+    // `rate_limit`. `RATE_LIMIT_PER_SECOND=0` disables it.
+    let rate_limiter = RouteLimiter::from_env();
 
     let server = HttpServer::new(move || {
         App::new()
@@ -120,7 +121,7 @@ async fn main() -> std::io::Result<()> {
             .configure(core_api::endpoints::public_config)
             .service(
                 web::scope("/api")
-                    .wrap(from_fn(module_rate_limit))
+                    .wrap(from_fn(route_rate_limit))
                     .wrap(JwtMiddleware)
                     .configure(config_with(modules.clone())),
             )

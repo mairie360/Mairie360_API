@@ -25,6 +25,16 @@ pub struct SearchQuery {
 }
 
 impl SearchQuery {
+    /// The query of an already validated `term` and `limit`: the global search of the single API
+    /// checks them once, then asks each module for its part.
+    #[must_use]
+    pub fn of(term: &str, limit: u64) -> Self {
+        Self {
+            q: Some(term.to_owned()),
+            limit: Some(limit.to_string()),
+        }
+    }
+
     /// The term, trimmed.
     pub fn term(&self) -> &str {
         self.q.as_deref().unwrap_or_default().trim()
