@@ -232,6 +232,19 @@ services:
       - ./.zap/rules.tsv:/zap/wrk/rules.tsv:ro
       # OpenAPI coverage gate (MAIR-194), from the CICD checkout (see security_test.sh).
       - ./cicd-repo/tests/zap/zap_hooks.py:/zap/wrk/zap_hooks.py:ro
+      # One module per scan: the contract is narrowed to the module before ZAP imports it.
+      - ./tests/zap/scan_module.sh:/zap/wrk/scan_module.sh:ro
+      - ./tests/zap/module_spec.py:/zap/wrk/module_spec.py:ro
+      - ./tests/modules.json:/zap/wrk/modules.json:ro
+    # Writable work directory: the narrowed contract is written next to the mounted files.
+    tmpfs:
+      - /zap/wrk:mode=1777
+    environment:
+      ZAP_MODULE: ${ZAP_MODULE:?ZAP_MODULE must be set, run ./security_test.sh}
+      SPEC_URL: http://mairie360:3000/api-docs/openapi.json
+      # The coverage hook reads the same narrowed contract; the target being a file, it is told
+      # where the scanned service is.
+      OPENAPI_COVERAGE_BASE_URL: http://mairie360:3000
     # -t: the spec the API serves itself (utoipa), so ZAP imports every operation.
     # -O: the spec's `servers` (localhost, development.mairie360.fr) are unreachable from this
     #   container; send every imported request to the API service instead.
@@ -248,9 +261,8 @@ services:
     # -z is split with shlex: 'Bearer <jwt>' must stay quoted, otherwise ZAP only receives
     #   "Bearer" and the token is read as a file name.
     command:
-      - zap-api-scan.py
-      - -t
-      - http://mairie360:3000/api-docs/openapi.json
+      - sh
+      - /zap/wrk/scan_module.sh
       - -f
       - openapi
       - -O

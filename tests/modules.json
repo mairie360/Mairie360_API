@@ -1,0 +1,33 @@
+{
+  "server": [
+    "/health",
+    "/ready",
+    "/api/v1/search"
+  ],
+  "core": [
+    "/api/v1/auth",
+    "/api/v1/sessions",
+    "/api/v1/user",
+    "/api/v1/groups",
+    "/api/v1/roles",
+    "/api/v1/ressources",
+    "/api/v1/admin"
+  ],
+  "project": [
+    "/api/v1/projects",
+    "/api/v1/project-templates",
+    "/api/v1/project-groups",
+    "/api/v1/tasks"
+  ],
+  "calendar": [
+    "/api/v1/events",
+    "/api/v1/calendar"
+  ],
+  "message": [
+    "/api/v1/chats"
+  ],
+  "elearning": [
+    "/api/v1/formations",
+    "/api/v1/admin/elearning"
+  ]
+}

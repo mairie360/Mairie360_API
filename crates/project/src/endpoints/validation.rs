@@ -335,9 +335,11 @@ pub fn body_error(error: &serde_path_to_error::Error<serde_json::Error>) -> Vali
     ValidationError::invalid(field, &without_position(error.inner()))
 }
 
-/// The message of a `serde_json` error without its ` at line L column C` suffix.
+/// The message of a `serde_json` error without the value it quotes nor its
+/// ` at line L column C` suffix.
 fn without_position(error: &serde_json::Error) -> String {
-    let message = error.to_string();
+    // Without the value received: serde quotes it, and the answer ends up in logs and spans.
+    let message = mairie360_api_lib::error::describe_json_error(error);
     let suffix = format!(" at line {} column {}", error.line(), error.column());
     message
         .strip_suffix(&suffix)
@@ -430,6 +432,23 @@ mod tests {
         deserialize_body::<Body>(&json.to_string())
             .unwrap_err()
             .to_string()
+    }
+
+    #[test]
+    fn mair_1233_a_refused_body_does_not_quote_the_value_received() {
+        let text = body_error_of(serde_json::json!({ "name": ["gdpr.marker@example.com"] }));
+        assert!(text.starts_with("Invalid `name`: "), "{text}");
+        assert!(!text.contains("gdpr.marker"), "{text}");
+        let text = body_error_of(
+            serde_json::json!({ "name": "gdpr.marker@example.com", "deadline": "gdpr.marker" }),
+        );
+        assert!(text.starts_with("Invalid `deadline`: "), "{text}");
+        assert!(!text.contains("gdpr.marker"), "{text}");
+        let text = body_error_of(serde_json::json!({ "name": "a", "deadline": 12 }));
+        assert!(
+            text.starts_with("Invalid `deadline`: invalid type: integer, expected"),
+            "{text}"
+        );
     }
 
     #[test]

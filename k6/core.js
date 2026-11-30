@@ -1,6 +1,6 @@
 // k6 handlers of the Core module, composed by /load-test.js (see its header).
 //
-// Volume seed (init-perf.sql): 10 000 agents and 300 groups. The handlers that need a session run
+// Volume seed (init-perf/core.sql): 10 000 agents and 300 groups. The handlers that need a session run
 // on throwaway accounts: the Admin creates the account here, then its first sign-in (412), forced
 // password change and sign-in go to the authentication API of the stack (`AUTH_URL`), which serves
 // the `/api/v1/auth/*` routes and the session refresh. Those calls are fixtures: the load of the
@@ -42,7 +42,7 @@ const EXPORT_BUDGET_MS = 1000;
 // GDPR export iterations per minute (both operations each iteration): rare in real life, kept steady here.
 const EXPORT_RATE_PER_MINUTE = 6;
 
-// Agents seeded by init-perf.sql (perf.agent.<n>@mairie360.fr), 20 per page of the admin list.
+// Agents seeded by init-perf/core.sql (perf.agent.<n>@mairie360.fr), 20 per page of the admin list.
 const SEEDED_AGENTS = 10000;
 const ADMIN_PAGE_SIZE = 20;
 
@@ -239,9 +239,11 @@ export const readHandlers = {
     });
   },
   'GET /api/v1/user/me/': ({ request }) => check(request(), { 'me 200': (r) => r.status === 200 }),
-  // 404 while the caller has no photo.
+  // 404 while the caller has no photo: a documented answer, not a failed request.
   'GET /api/v1/user/me/photo': ({ request }) =>
-    check(request(), { 'photo 200 or none 404': (r) => r.status === 200 || r.status === 404 }),
+    check(request({ params: { responseCallback: http.expectedStatuses(200, 404) } }), {
+      'photo 200 or none 404': (r) => r.status === 200 || r.status === 404,
+    }),
   'GET /api/v1/user/me/2fa/': ({ request }) =>
     check(request(), { 'second factor status 200': (r) => r.status === 200 && r.json('enabled') === false }),
   'GET /api/v1/user/me/passkeys/': ({ request }) =>

@@ -52,6 +52,11 @@ const SERVER_TAGS: [&str; 1] = ["probes"];
 
 const SCHEMA_REF_PREFIX: &str = "#/components/schemas/";
 
+/// Keys of a path item that are operations.
+const HTTP_METHODS: [&str; 8] = [
+    "get", "put", "post", "delete", "options", "head", "patch", "trace",
+];
+
 /// The OpenAPI document of the whole API: the server's probes plus the `/api/**` operations,
 /// schemas and tags of every module. This is what `/api-docs/openapi.json` serves and what
 /// `cargo open_api` prints for the contract package.
@@ -207,13 +212,32 @@ fn merge_module(document: &mut Value, module: Value) {
         panic!("an OpenAPI document is an object");
     };
 
+    // What an operation without a `security` of its own means in the module: its top-level
+    // requirement, or none at all (public). Written on each such operation, because in the
+    // merged document it would otherwise inherit the requirement of the server (the JWT) and
+    // the sign-in routes of the Core module would be documented as protected.
+    let inherited = module
+        .remove("security")
+        .unwrap_or_else(|| Value::Array(Vec::new()));
     if let Some(Value::Object(paths)) = module.remove("paths") {
         let known = object_at(document, "paths");
-        for (path, item) in paths {
+        for (path, mut item) in paths {
             if !path.starts_with(PROTECTED_PREFIX) {
                 continue;
             }
             assert!(!known.contains_key(&path), "two modules document `{path}`");
+            if let Some(operations) = item.as_object_mut() {
+                for (method, operation) in operations.iter_mut() {
+                    if !HTTP_METHODS.contains(&method.as_str()) {
+                        continue;
+                    }
+                    if let Some(operation) = operation.as_object_mut() {
+                        operation
+                            .entry("security".to_owned())
+                            .or_insert_with(|| inherited.clone());
+                    }
+                }
+            }
             known.insert(path, item);
         }
     }
@@ -455,6 +479,36 @@ mod tests {
             .unwrap()
             .iter()
             .all(|tag| tag["name"] != "probes"));
+    }
+
+    /// A module that documents a public route (no `security` and no requirement of its own at the
+    /// top level, like the sign-in of Core) keeps it public in the merged document, where the
+    /// JWT is required by default; a protected route stays protected.
+    #[test]
+    fn public_routes_of_a_module_stay_public() {
+        let spec = spec();
+        for path in [
+            "/api/v1/auth/login",
+            "/api/v1/auth/forgot_password",
+            "/api/v1/sessions/refresh",
+        ] {
+            assert_eq!(
+                spec["paths"][path]["post"]["security"],
+                serde_json::json!([]),
+                "{path}"
+            );
+        }
+        for (path, method) in [
+            ("/api/v1/projects/", "get"),
+            ("/api/v1/user/me/", "get"),
+            ("/api/v1/search", "get"),
+        ] {
+            assert_eq!(
+                spec["paths"][path][method]["security"],
+                serde_json::json!([{ BEARER_AUTH: [] }]),
+                "{method} {path}"
+            );
+        }
     }
 
     #[test]

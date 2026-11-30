@@ -1,6 +1,6 @@
 // k6 handlers of the Calendar module, composed by /load-test.js (see its header).
 //
-// Volume seed (init-perf.sql): 2 000 agents (300001-302000) and 50 000 events over 2026-2027, three
+// Volume seed (init-perf/calendar.sql): 2 000 agents (300001-302000) and 50 000 events over 2026-2027, three
 // members each. The reads run as random seeded agents on their own events; each write handler
 // creates the event it needs and deletes it; `calendar_rush` is `GET /calendar` as agents at the
 // fixed arrival rate of the profile.
@@ -15,7 +15,7 @@ const BASE_URL = (__ENV.BASE_URL || 'http://localhost:3000').replace(/\/+$/, '')
 // itself, and no token is committed.
 const TOKENS = JSON.parse(open(__ENV.JWT_TOKENS_FILE || '/tokens.json'));
 
-/** EdDSA JWT of a user seeded by liquibase / init-test.sql / init-perf.sql, valid for the run. */
+/** EdDSA JWT of a user seeded by liquibase / init-test.sql / init-perf/calendar.sql, valid for the run. */
 function jwt(sub) {
   const token = TOKENS[String(sub)];
   if (!token) throw new Error(`No token for user ${sub}: sign it in performance_test.sh`);
@@ -30,7 +30,7 @@ const AGENT = { Authorization: `Bearer ${jwt(AGENT_ID)}` };
 const RESPONSABLE_ID = 4;
 const RESPONSABLE = { Authorization: `Bearer ${jwt(RESPONSABLE_ID)}` };
 
-// Rows of init-perf.sql: event 100000 + g belongs to agent 300001 + g % 2000.
+// Rows of init-perf/calendar.sql: event 100000 + g belongs to agent 300001 + g % 2000.
 const AGENTS = { first: 300001, count: 2000 };
 const PERF_EVENTS = { first: 100000, count: 50000 };
 const SEED_MONTHS = 24; // 2026 and 2027

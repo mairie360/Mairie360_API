@@ -31,6 +31,9 @@ RUN cargo build --locked && rm -rf src crates/*/src
 
 COPY --chown=dev:dev src ./src
 COPY --chown=dev:dev crates ./crates
+# The copied sources keep their host dates, older than the empty libraries built above: without
+# this, cargo keeps those empty libraries and the first build fails on every module.
+RUN touch src/main.rs src/lib.rs crates/*/src/lib.rs
 
 EXPOSE 3000
 CMD ["/usr/local/bin/entrypoint.sh"]

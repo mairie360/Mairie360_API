@@ -81,7 +81,7 @@ the routes that collide, then add the crate to `[workspace] members`, the server
 `ModuleStates`, `endpoints/v1/mod.rs`, the module list of `swagger.rs::ApiDoc`, both `Dockerfile`s
 (one `COPY crates/<module>/Cargo.toml` line each) and every compose file. Its newman folders go
 under one folder of `tests/postman/collection.json`, its k6 handlers into `load-test.js` and its
-seeds into `init-test.sql` / `init-perf.sql`. `swagger.rs::merge_module` panics when two modules
+seeds into `init-test.sql` and `init-perf/<module>.sql`. `swagger.rs::merge_module` panics when two modules
 document the same path or two different schemas under one name: rename, never ignore.
 
 Modules taken over so far: **Project** (`crates/project`; its search moved from
@@ -133,6 +133,23 @@ application; it starts no background task. Every route of the module is behind t
   at a low rate, the second-factor policy alone at the end), which `load-test.js` keeps out of the
   reads and writes. `tests/k6_coverage_test.rs` fails in `cargo test` when an operation of the
   contract has no k6 handler, or two.
+
+**ZAP and k6 run one module at a time**, to keep the memory of a run low. `tests/modules.json`
+maps each module (`server` for the probes and the global search, `core`, `project`, `calendar`,
+`message`, `elearning`) to its path prefixes, the longest prefix winning.
+
+- `security_test.sh` loops over the modules (`SECURITY_MODULES` narrows the list): a fresh stack
+  per module and a ZAP scan of the contract narrowed to it (`tests/zap/scan_module.sh` and
+  `module_spec.py`, mounted in the ZAP container; the coverage hook reads the same narrowed file).
+- `performance_test.sh` loops the same way (`PERF_MODULES`): a fresh stack seeded with
+  `init-test.sql` and `init-perf/<module>.sql`, then k6 with `K6_MODULE=<module>`, which keeps the
+  handlers, fixtures and scenarios of that module and checks the coverage against its operations.
+  Without `K6_MODULE` k6 runs every module together (stress runs by hand).
+- A script fails when one module fails, and names the failed modules at the end.
+- `tests/mair_1233_module_runs.rs` checks that every path of the contract belongs to one module,
+  that each module has its seed and its place in both scripts, and that a k6 file only handles
+  routes of its module. Adding a module: a line in `tests/modules.json`, `init-perf/<module>.sql`,
+  `k6/<module>.js` and the two default lists.
 
 **Rate limiting** (`src/rate_limit.rs`): there is no budget shared by every route. A caller (the
 user, or the address of an anonymous caller) has one budget **per route**, a route being a method
