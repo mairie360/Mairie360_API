@@ -99,6 +99,7 @@ pub fn like_escape(term: &str) -> String {
 
 /// Results of a global search, best match first.
 #[derive(Debug, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+#[schema(as = CoreSearchResultView)]
 pub struct GlobalSearchResultView {
     /// At most `limit` results; empty when nothing matches.
     pub items: Vec<GlobalSearchItem>,

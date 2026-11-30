@@ -53,6 +53,7 @@ async fn trigger_global_search(
 #[utoipa::path(
     get,
     path = "",
+    operation_id = "search_users",
     summary = "Search the agents (global search)",
     description = "Part of the global search of the shared header: every business API answers \
                    `GET /api/v1/user/search` with the same shape, and each BFF merges them. Core \

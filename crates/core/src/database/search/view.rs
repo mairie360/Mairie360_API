@@ -6,6 +6,7 @@ use utoipa::ToSchema;
 
 /// What a global search result is. Core finds agents only.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+#[schema(as = CoreSearchKind)]
 #[serde(rename_all = "snake_case")]
 pub enum GlobalSearchKind {
     /// A non-archived user of the directory; `id` is reusable in `GET /api/v1/user/{id}/`.
@@ -14,6 +15,7 @@ pub enum GlobalSearchKind {
 
 /// One result of the global search.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+#[schema(as = CoreSearchItem)]
 pub struct GlobalSearchItem {
     pub kind: GlobalSearchKind,
     /// Id of the agent.
