@@ -9,7 +9,7 @@
 // fixtures, and the fixed-rate scenario of the module (`scenarios`, `thresholds` and the function
 // named by `exec`, re-exported below). When you add an endpoint, add its handler to the file of its
 // module and send its request through `request()` (raw `http.*` calls are not counted). This file
-// only composes them: the probes, two coverage sets (reads, writes), the scenarios and the
+// only composes them: the probes and the global search (`GET /api/v1/search`), two coverage sets (reads, writes), the scenarios and the
 // thresholds. A module with realtime routes also exports `realtimePaths` and `streamHandlers`: their
 // GET answers without the upgrade, so they get a coverage set and a slow scenario of their own.
 //
@@ -95,6 +95,12 @@ const reads = createCoverage(
     {
       'GET /health': ({ request }) => check(request(), { 'health 200': (r) => r.status === 200 }),
       'GET /ready': ({ request }) => check(request(), { 'ready 200': (r) => r.status === 200 }),
+      // The global search, over every module at once, as the Admin.
+      'GET /api/v1/search': ({ request }) =>
+        check(request({ query: { q: 'perf', limit: 8 } }), {
+          'global search 200': (r) => r.status === 200,
+          'global search answers a list': (r) => r.status === 200 && Array.isArray(r.json('items')),
+        }),
     },
     moduleHandlers('readHandlers'),
   ),

@@ -1,109 +1,358 @@
-//! Which routes the per-user rate limiter of the `/api` scope applies to.
+//! Rate limiting of the `/api` scope, route by route.
 //!
-//! The limiter of the lib (`RATE_LIMIT_PER_SECOND` / `RATE_LIMIT_BURST`, one budget per user for
-//! every route) guards the modules that have no limit of their own. The Core module limits its
-//! routes one by one instead (`core_api::rate_limit`: sign-in per address and per account,
-//! password and second-factor attempts per user, ...), with budgets fitted to each of them: the
-//! general budget is not added on top.
+//! There is no budget shared by every route: a caller (the authenticated user, or the address of
+//! an anonymous caller on the public routes) has one budget **per route**, so a burst on one route
+//! does not lock the others, and each route can be given the budget it needs.
+//!
+//! - A route is a method and a path whose ids are replaced by `{}`:
+//!   `GET /api/v1/projects/{}/tasks/{}/` (see [`route_of`]).
+//! - Every route gets the default budget (`RATE_LIMIT_PER_SECOND`, default 20, with bursts of
+//!   `RATE_LIMIT_BURST`, default 50), unless [`ROUTE_BUDGETS`] gives it one of its own.
+//! - `RATE_LIMIT_PER_SECOND=0` disables the limiter (load, scan and replay stacks).
+//!
+//! The counters live in memory, per instance of the API. The sign-in, password and second-factor
+//! routes of the Core module keep, on top, the limits it applies itself per address, per account
+//! and per user (`core_api::rate_limit`).
+
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroU32;
+use std::sync::Arc;
 
 use actix_web::body::BoxBody;
 use actix_web::dev::{ServiceRequest, ServiceResponse};
+use actix_web::http::header::{ContentType, RETRY_AFTER};
 use actix_web::middleware::Next;
-use actix_web::Error;
-use mairie360_api_lib::security::rate_limit_middleware;
+use actix_web::{Error, HttpMessage, HttpResponse};
+use governor::clock::{Clock, DefaultClock};
+use governor::{DefaultKeyedRateLimiter, Quota};
+use mairie360_api_lib::env_manager::get_env_var;
+use mairie360_api_lib::security::{AuthenticatedUser, RateLimitConfig};
 
-/// Prefix of the routes of the API.
-const API_PREFIX: &str = "/api/v1/";
+/// A budget of its own for one route, instead of the default one.
+#[derive(Debug, Clone, Copy)]
+pub struct RouteBudget {
+    /// The route, as [`route_of`] writes it: `GET /api/v1/projects/{}/`.
+    pub route: &'static str,
+    /// Requests per second, sustained.
+    pub per_second: u32,
+    /// Requests allowed at once.
+    pub burst: u32,
+}
 
-/// First path segments of the Core module, whose routes carry their own limits.
-const CORE_SEGMENTS: [&str; 6] = ["auth", "groups", "ressources", "roles", "sessions", "user"];
+/// The routes whose needs differ from the default budget. Add a line here, with the reason, when
+/// a route must be tighter (costly, sensitive) or looser (polled by every client) than the others.
+pub const ROUTE_BUDGETS: &[RouteBudget] = &[];
 
-/// `/admin` is Core's, except the administration of the ELearning module under it.
-const ADMIN_SEGMENT: &str = "admin";
-const ELEARNING_ADMIN_SEGMENT: &str = "elearning";
+/// Above this many tracked budgets, the ones back to full are forgotten.
+const MAX_TRACKED_KEYS: usize = 50_000;
 
-/// Whether `path` is a route of the Core module. Anything that does not match exactly (another
-/// letter case, an empty segment, a dot segment) is not: when in doubt the general budget applies.
+/// Who a budget belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Caller {
+    /// Authenticated user (the middleware runs after `JwtMiddleware`).
+    User(u64),
+    /// Anonymous caller (public routes), by address.
+    Address(IpAddr),
+    /// No address known (test requests).
+    Unknown,
+}
+
+/// The route of a request: its method and its path, each id replaced by `{}` (a segment made of
+/// digits, or a UUID). Two requests on the same resource type share a route, whatever the row.
 #[must_use]
-pub fn has_route_limits(path: &str) -> bool {
-    let Some(rest) = path.strip_prefix(API_PREFIX) else {
-        return false;
-    };
-    let mut segments = rest.split('/');
-    match segments.next() {
-        Some(ADMIN_SEGMENT) => segments.next() != Some(ELEARNING_ADMIN_SEGMENT),
-        Some(first) => CORE_SEGMENTS.contains(&first),
-        None => false,
+pub fn route_of(method: &str, path: &str) -> String {
+    let mut route = String::with_capacity(method.len() + 1 + path.len());
+    route.push_str(method);
+    route.push(' ');
+    for (index, segment) in path.split('/').enumerate() {
+        if index > 0 {
+            route.push('/');
+        }
+        route.push_str(if is_id(segment) { "{}" } else { segment });
+    }
+    route
+}
+
+fn is_id(segment: &str) -> bool {
+    let digits = !segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_digit());
+    let uuid = segment.len() == 36
+        && segment.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        });
+    digits || uuid
+}
+
+struct Budgets {
+    /// Every route without a budget of its own, keyed by caller and route.
+    default: DefaultKeyedRateLimiter<(Caller, String)>,
+    /// The routes of [`ROUTE_BUDGETS`], each with its limiter keyed by caller.
+    own: HashMap<&'static str, DefaultKeyedRateLimiter<Caller>>,
+}
+
+/// The per-route limiter, shared by every worker: build it **once** in `main`, outside the
+/// `HttpServer::new` closure, register a clone as app data and wrap the `/api` scope with
+/// [`route_rate_limit`] inside `JwtMiddleware` (so that each user gets their own budgets).
+#[derive(Clone)]
+pub struct RouteLimiter {
+    /// `None` when the limiter is disabled.
+    budgets: Option<Arc<Budgets>>,
+    trust_forwarded: bool,
+}
+
+fn quota(per_second: NonZeroU32, burst: NonZeroU32) -> Quota {
+    Quota::per_second(per_second).allow_burst(burst)
+}
+
+impl RouteLimiter {
+    /// The default budget of `config` on every route, and `budgets` on theirs.
+    ///
+    /// # Panics
+    ///
+    /// When a budget of `budgets` is zero: a route cannot be closed through its budget.
+    #[must_use]
+    pub fn new(config: RateLimitConfig, budgets: &[RouteBudget]) -> Self {
+        let own = budgets
+            .iter()
+            .map(|budget| {
+                let per_second = NonZeroU32::new(budget.per_second)
+                    .unwrap_or_else(|| panic!("{}: a budget cannot be zero", budget.route));
+                let burst = NonZeroU32::new(budget.burst)
+                    .unwrap_or_else(|| panic!("{}: a burst cannot be zero", budget.route));
+                (
+                    budget.route,
+                    DefaultKeyedRateLimiter::keyed(quota(per_second, burst)),
+                )
+            })
+            .collect();
+        Self {
+            budgets: Some(Arc::new(Budgets {
+                default: DefaultKeyedRateLimiter::keyed(quota(config.per_second, config.burst)),
+                own,
+            })),
+            trust_forwarded: config.trust_forwarded,
+        }
+    }
+
+    /// A limiter that lets every request through (load and scan stacks).
+    #[must_use]
+    pub const fn disabled() -> Self {
+        Self {
+            budgets: None,
+            trust_forwarded: false,
+        }
+    }
+
+    /// [`Self::new`] with the environment (`RATE_LIMIT_PER_SECOND`, `RATE_LIMIT_BURST`,
+    /// `RATE_LIMIT_TRUST_FORWARDED`) and [`ROUTE_BUDGETS`], or [`Self::disabled`] when
+    /// `RATE_LIMIT_PER_SECOND` is `0`.
+    #[must_use]
+    pub fn from_env() -> Self {
+        let disabled = get_env_var("RATE_LIMIT_PER_SECOND")
+            .is_some_and(|value| value.trim().parse::<u32>() == Ok(0));
+        if disabled {
+            tracing::warn!("rate limiting disabled by RATE_LIMIT_PER_SECOND=0");
+            return Self::disabled();
+        }
+        Self::new(RateLimitConfig::from_env(), ROUTE_BUDGETS)
+    }
+
+    fn caller_of(&self, req: &ServiceRequest) -> Caller {
+        if let Some(user) = req.extensions().get::<AuthenticatedUser>() {
+            return Caller::User(user.id);
+        }
+        let forwarded = self
+            .trust_forwarded
+            .then(|| last_forwarded_hop(req))
+            .flatten();
+        forwarded
+            .or_else(|| req.peer_addr().map(|addr| addr.ip()))
+            .map_or(Caller::Unknown, Caller::Address)
+    }
+
+    /// `Ok` when the request fits the budget of `caller` on `route`, else the seconds to wait (at
+    /// least 1).
+    fn check(&self, caller: Caller, route: String) -> Result<(), u64> {
+        let Some(budgets) = &self.budgets else {
+            return Ok(());
+        };
+        let wait = |not_until: governor::NotUntil<_>| {
+            not_until
+                .wait_time_from(DefaultClock::default().now())
+                .as_secs()
+                .max(1)
+        };
+        if let Some(limiter) = budgets.own.get(route.as_str()) {
+            if limiter.len() > MAX_TRACKED_KEYS {
+                limiter.retain_recent();
+            }
+            return limiter.check_key(&caller).map_err(wait);
+        }
+        if budgets.default.len() > MAX_TRACKED_KEYS {
+            budgets.default.retain_recent();
+        }
+        budgets.default.check_key(&(caller, route)).map_err(wait)
     }
 }
 
-/// The per-user limiter of the lib, skipped on the routes that have their own limits. Use with
-/// `actix_web::middleware::from_fn`, wrapped **inside** `JwtMiddleware` like the lib's.
+/// The last hop of `X-Forwarded-For`: the address the trusted proxy saw, appended after whatever
+/// the client sent. The hops on its left are client-controlled and ignored.
+fn last_forwarded_hop(req: &ServiceRequest) -> Option<IpAddr> {
+    req.headers()
+        .get_all("x-forwarded-for")
+        .next_back()
+        .and_then(|value| value.as_bytes().rsplit(|byte| *byte == b',').next())
+        .and_then(|hop| std::str::from_utf8(hop).ok())
+        .map(str::trim)
+        .and_then(|hop| {
+            hop.parse::<IpAddr>()
+                .ok()
+                .or_else(|| hop.parse::<SocketAddr>().ok().map(|addr| addr.ip()))
+        })
+}
+
+/// Answers `429 Too Many Requests` (with `Retry-After` and `X-RateLimit-After`) when the caller
+/// exceeded their budget on the route. Use with `actix_web::middleware::from_fn`, wrapped
+/// **inside** `JwtMiddleware`.
+///
+/// Without a [`RouteLimiter`] in app data, requests pass (and an error is logged), so a wiring
+/// mistake never locks the API.
 ///
 /// # Errors
 ///
 /// The error of the wrapped service.
-pub async fn module_rate_limit(
+pub async fn route_rate_limit(
     req: ServiceRequest,
     next: Next<BoxBody>,
 ) -> Result<ServiceResponse<BoxBody>, Error> {
-    if has_route_limits(req.path()) {
-        next.call(req).await
-    } else {
-        rate_limit_middleware(req, next).await
+    let Some(limiter) = req.app_data::<RouteLimiter>().cloned() else {
+        tracing::error!("route_rate_limit without a RouteLimiter in app data: not limited");
+        return next.call(req).await;
+    };
+    let caller = limiter.caller_of(&req);
+    let route = route_of(req.method().as_str(), req.path());
+    match limiter.check(caller.clone(), route.clone()) {
+        Ok(()) => next.call(req).await,
+        Err(retry_after) => {
+            // The caller is an internal id or an address, the route holds no id: neither is
+            // personal data beyond what the request log already has.
+            tracing::warn!(caller = ?caller, route, retry_after, "rate limit exceeded");
+            let response = HttpResponse::TooManyRequests()
+                .content_type(ContentType::plaintext())
+                .insert_header((RETRY_AFTER, retry_after.to_string()))
+                .insert_header(("X-RateLimit-After", retry_after.to_string()))
+                .body(format!("Too many requests, retry in {retry_after}s."));
+            Ok(req.into_response(response))
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::has_route_limits;
+    use super::*;
 
-    #[test]
-    fn core_routes_carry_their_own_limits() {
-        for path in [
-            "/api/v1/auth/login",
-            "/api/v1/sessions/",
-            "/api/v1/user/me/",
-            "/api/v1/user/search",
-            "/api/v1/groups/3/",
-            "/api/v1/roles/",
-            "/api/v1/ressources/add_access",
-            "/api/v1/admin/users/",
-            "/api/v1/admin/two-factor-policy/",
-        ] {
-            assert!(has_route_limits(path), "{path}");
+    fn config(burst: u32) -> RateLimitConfig {
+        RateLimitConfig {
+            per_second: NonZeroU32::MIN,
+            burst: NonZeroU32::new(burst).unwrap(),
+            trust_forwarded: false,
         }
     }
 
     #[test]
-    fn the_other_modules_keep_the_general_budget() {
-        for path in [
-            "/api/v1/projects/",
-            "/api/v1/tasks/",
-            "/api/v1/events/",
-            "/api/v1/calendar",
-            "/api/v1/chats/5/messages/",
-            "/api/v1/formations/",
-            "/api/v1/admin/elearning/users/",
-            "/api/v1/search",
-            "/health",
-        ] {
-            assert!(!has_route_limits(path), "{path}");
+    fn ids_are_replaced_so_rows_of_a_resource_share_a_route() {
+        assert_eq!(
+            route_of("GET", "/api/v1/projects/12/tasks/87/"),
+            "GET /api/v1/projects/{}/tasks/{}/"
+        );
+        assert_eq!(
+            route_of("GET", "/api/v1/projects/13/tasks/1/"),
+            route_of("GET", "/api/v1/projects/12/tasks/87/")
+        );
+        assert_eq!(
+            route_of(
+                "DELETE",
+                "/api/v1/sessions/2f9a1c74-5b3e-4d21-9c8a-7e6f0b1d4a35"
+            ),
+            "DELETE /api/v1/sessions/{}"
+        );
+        // Words stay: they name the route.
+        assert_eq!(route_of("GET", "/api/v1/user/me/"), "GET /api/v1/user/me/");
+        assert_ne!(
+            route_of("GET", "/api/v1/projects/"),
+            route_of("POST", "/api/v1/projects/")
+        );
+    }
+
+    #[test]
+    fn a_burst_on_one_route_leaves_the_other_routes_alone() {
+        let limiter = RouteLimiter::new(config(2), &[]);
+        let user = || Caller::User(1);
+        let projects = || route_of("GET", "/api/v1/projects/");
+        assert!(limiter.check(user(), projects()).is_ok());
+        assert!(limiter.check(user(), projects()).is_ok());
+        assert!(limiter.check(user(), projects()).unwrap_err() >= 1);
+        // Same caller, another route: a full budget.
+        assert!(limiter
+            .check(user(), route_of("GET", "/api/v1/events/"))
+            .is_ok());
+        // Another caller, same route: a full budget too.
+        assert!(limiter.check(Caller::User(2), projects()).is_ok());
+    }
+
+    #[test]
+    fn a_route_can_have_a_budget_of_its_own() {
+        const TIGHT: &str = "POST /api/v1/formations/{}/rating/";
+        let limiter = RouteLimiter::new(
+            config(50),
+            &[RouteBudget {
+                route: TIGHT,
+                per_second: 1,
+                burst: 1,
+            }],
+        );
+        let rating = || route_of("POST", "/api/v1/formations/4/rating/");
+        assert_eq!(rating(), TIGHT);
+        assert!(limiter.check(Caller::User(1), rating()).is_ok());
+        assert!(limiter.check(Caller::User(1), rating()).is_err());
+        // The same route on another row shares the budget; the default routes keep theirs.
+        assert!(limiter
+            .check(
+                Caller::User(1),
+                route_of("POST", "/api/v1/formations/5/rating/")
+            )
+            .is_err());
+        assert!(limiter
+            .check(Caller::User(1), route_of("GET", "/api/v1/formations/"))
+            .is_ok());
+    }
+
+    #[test]
+    fn a_disabled_limiter_lets_everything_through() {
+        let limiter = RouteLimiter::disabled();
+        for _ in 0..1_000 {
+            assert!(limiter
+                .check(Caller::Unknown, route_of("GET", "/api/v1/projects/"))
+                .is_ok());
         }
     }
 
-    /// A path that only looks like a Core route does not escape the general budget.
+    /// Every budget of the table names a route the way requests are written.
     #[test]
-    fn near_misses_keep_the_general_budget() {
-        for path in [
-            "/api/v1/AUTH/login",
-            "/api/v1//auth/login",
-            "/api/v1/../auth/login",
-            "/api/v1/authx/",
-            "/api/v2/auth/login",
-            "/api/v1/",
-        ] {
-            assert!(!has_route_limits(path), "{path}");
+    fn the_budget_table_uses_the_route_notation() {
+        for budget in ROUTE_BUDGETS {
+            let (method, path) = budget.route.split_once(' ').expect("METHOD /path");
+            assert_eq!(route_of(method, path), budget.route);
+            assert!(path.starts_with("/api/"), "{}", budget.route);
+            assert!(
+                budget.per_second > 0 && budget.burst > 0,
+                "{}",
+                budget.route
+            );
         }
     }
 }

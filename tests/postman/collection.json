@@ -29237,6 +29237,213 @@
       ]
     },
     {
+      "name": "Global search over every module (MAIR-1233)",
+      "description": "`GET /api/v1/search` merges the search of each module (their own journeys are in the module folders).",
+      "item": [
+        {
+          "name": "MAIR-1233 The global search answers results of several modules",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 with a list of at most 20 items', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const items = pm.response.json().items;",
+                  "    pm.expect(items).to.be.an('array');",
+                  "    pm.expect(items.length).to.be.at.most(20);",
+                  "});",
+                  "pm.test('Every item has the shared shape and a known kind', function () {",
+                  "    const kinds = ['agent', 'project', 'task', 'event', 'conversation', 'message', 'course'];",
+                  "    pm.response.json().items.forEach((item) => {",
+                  "        pm.expect(kinds).to.include(item.kind);",
+                  "        pm.expect(item.id).to.be.a('number');",
+                  "        pm.expect(item.title).to.be.a('string').and.not.empty;",
+                  "        pm.expect(item).to.have.property('excerpt');",
+                  "        pm.expect(item).to.have.property('parent_id');",
+                  "        pm.expect(item.updated_at).to.be.a('string');",
+                  "    });",
+                  "});",
+                  "pm.test('The seeded agents named Test are found (Core part)', function () {",
+                  "    pm.expect(pm.response.json().items.some((item) => item.kind === 'agent')).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_admin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/search?q=test&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "test"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "MAIR-1233 The limit bounds the whole answer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 with at most one item', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json().items.length).to.be.at.most(1);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_admin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/search?q=test&limit=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "test"
+                },
+                {
+                  "key": "limit",
+                  "value": "1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "MAIR-1233 A one-character term is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 text/plain naming the parameter', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.headers.get('Content-Type')).to.include('text/plain');",
+                  "    pm.expect(pm.response.text()).to.include('`q`');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_admin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/search?q=a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "a"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "MAIR-1233 A limit above 20 is refused",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 naming the limit', function () {",
+                  "    pm.response.to.have.status(400);",
+                  "    pm.expect(pm.response.text()).to.include('`limit`');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_admin}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/search?q=test&limit=21",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "test"
+                },
+                {
+                  "key": "limit",
+                  "value": "21"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "Core",
       "description": "Accounts, sign-in, sessions, second factor, passkeys, roles, groups, administration: the journeys of the former Core API. Its pre-request script forges the JWTs of the accounts the folder creates (signed by the jwt-signer of the stack) and gives each sign-in request its own client address.",
       "event": [

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 
 use crate::endpoints::health::HealthDoc;
+use crate::endpoints::v1::search::GlobalSearchDoc;
 use utoipa::openapi::schema::{ObjectBuilder, Type};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme};
 use utoipa::openapi::{ContentBuilder, ResponseBuilder};
@@ -27,7 +28,7 @@ pub fn api_docs_enabled(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
 }
 
-/// What the server documents itself: the probes. The modules bring the rest.
+/// What the server documents itself: the probes and the global search. The modules bring the rest.
 #[derive(OpenApi)]
 #[openapi(
     info(
@@ -39,7 +40,10 @@ pub fn api_docs_enabled(value: Option<&str>) -> bool {
     tags(
         (name = "probes", description = "Unauthenticated liveness (`/health`) and readiness (`/ready`) probes, used by Docker and Kubernetes.")
     ),
-    nest((path = "/", api = HealthDoc))
+    nest(
+        (path = "/", api = HealthDoc),
+        (path = "/api/v1/search", api = GlobalSearchDoc),
+    )
 )]
 struct ServerDoc;
 
@@ -66,6 +70,7 @@ impl ApiDoc {
     pub fn openapi() -> Value {
         let mut server = ServerDoc::openapi();
         SecurityAddon.modify(&mut server);
+        RateLimitAddon.modify(&mut server);
         let mut document = to_json(&server);
         for (_, module) in disambiguated(modules()) {
             merge_module(&mut document, module);
@@ -78,17 +83,11 @@ fn to_json(document: &utoipa::openapi::OpenApi) -> Value {
     serde_json::to_value(document).expect("an OpenAPI document serializes")
 }
 
-/// A module's document as JSON, with the `429` of the general rate limiter on the operations that
-/// do not document one themselves.
+/// A module's document as JSON, with the `429` of the per-route rate limiter on the operations
+/// that do not document one themselves.
 fn module_json(mut document: utoipa::openapi::OpenApi) -> Value {
     RateLimitAddon.modify(&mut document);
     to_json(&document)
-}
-
-/// The document of a module whose routes carry their own limits (see [`crate::rate_limit`]): each
-/// operation documents the `429` it can really answer, none is added.
-fn route_limited_module_json(document: &utoipa::openapi::OpenApi) -> Value {
-    to_json(document)
 }
 
 /// The document of every module with the name that prefixes its schemas when they clash, in the
@@ -101,7 +100,7 @@ fn modules() -> Vec<(&'static str, Value)> {
         ),
         (
             "Core",
-            route_limited_module_json(&core_api::endpoints::swagger::ApiDoc::openapi()),
+            module_json(core_api::endpoints::swagger::ApiDoc::openapi()),
         ),
         (
             "Elearning",
@@ -316,16 +315,17 @@ impl Modify for SecurityAddon {
     }
 }
 
-/// Adds the `429` of the per-user rate limiter to every operation that requires a JWT: the limiter
-/// answers before any handler runs, so the handlers cannot declare it.
+/// Adds the `429` of the per-route rate limiter (see [`crate::rate_limit`]) to every operation that
+/// requires a JWT and documents none: the limiter answers before any handler runs.
 struct RateLimitAddon;
 
 impl Modify for RateLimitAddon {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
         let too_many_requests = ResponseBuilder::new()
             .description(
-                "The caller sent more requests than their rate limit allows (per user, 20 per second \
-                 with bursts of 50 by default; the counters are kept per instance of the API). \
+                "The caller sent more requests on this route than its rate limit allows (a budget per \
+                 user and per route, 20 per second with bursts of 50 unless the route has its own; \
+                 the counters are kept per instance of the API). \
                  `Retry-After` and `X-RateLimit-After` give the delay in seconds (at least 1).",
             )
             .content(

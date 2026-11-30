@@ -86,10 +86,9 @@ scope (`core_api::endpoints::public_config`). The image also ships `/app/invite-
   session in Redis and asks the database only when Redis has no answer (key missing or Redis down).
   The server does not wrap Core's former `session_guard` (a database check on every request); the
   guard and its tests are still in the crate, unused by the server.
-- **Rate limits**: the Core routes carry their own limits, route by route
-  (`core_api::rate_limit`), and are skipped by the general per-user limiter
-  (`src/rate_limit.rs::module_rate_limit`, which replaces the lib's middleware on `/api`). Their
-  `429` is the one each operation documents; the contract adds none.
+- **Rate limits**: see "Rate limiting" below; the sign-in, password and second-factor routes also
+  keep the limits Core applies itself per address, per account and per user
+  (`core_api::rate_limit`).
 - **Stacks**: a fake Resend (WireMock, `tests/fake-resend/`) in every stack, and in the
   integration stack a `jwt-signer` (`tests/postman/jwt-signer.js`) that signs the JWTs the `Core`
   folder of the collection forges for the accounts it creates; that folder carries its own
@@ -97,6 +96,20 @@ scope (`core_api::endpoints::public_config`). The image also ships `/app/invite-
   rate, the second-factor policy alone at the end), which `load-test.js` keeps out of the reads
   and writes. `tests/k6_coverage_test.rs` fails in `cargo test` when an operation of the contract
   has no k6 handler, or two.
+
+**Rate limiting** (`src/rate_limit.rs`): there is no budget shared by every route. A caller (the
+user, or the address of an anonymous caller) has one budget **per route**, a route being a method
+and a path whose ids are replaced by `{}` (`GET /api/v1/projects/{}/tasks/{}/`). Every route gets
+the default budget (`RATE_LIMIT_PER_SECOND`, default 20, bursts of `RATE_LIMIT_BURST`, default 50;
+`0` disables the limiter, which the load, scan and replay stacks do), and `ROUTE_BUDGETS` gives a
+route a budget of its own when its needs differ: add a line there with the reason. The contract
+documents the `429` on every protected operation that does not document its own.
+
+**Global search** (`src/endpoints/v1/search.rs`): `GET /api/v1/search` asks the search of every
+module at once (`<module>::endpoints::v1::search::endpoint::search_items`, each on the state of its
+module), merges the items (titles starting with the term first, then the most recent) and bounds
+the whole answer by `limit`. A module that cannot search fails the whole search: no partial
+answer. Each module keeps its own search under its domain.
 
 The contract is merged as JSON (`swagger.rs::ApiDoc::openapi()` returns a `serde_json::Value`): a
 schema two modules define differently under one name is renamed after its module in each of them

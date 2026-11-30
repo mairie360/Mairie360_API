@@ -3059,6 +3059,7 @@ dependencies = [
  "calendar_api",
  "core_api",
  "elearning_api",
+ "governor",
  "jsonwebtoken",
  "log",
  "mairie360_api_lib",
