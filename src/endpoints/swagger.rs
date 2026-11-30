@@ -190,10 +190,12 @@ impl Modify for RateLimitAddon {
             for operation in operations.into_iter().flatten() {
                 // `None` inherits the global `jwt` requirement; only `security: []` is public.
                 if operation.security.as_ref().is_none_or(|s| !s.is_empty()) {
+                    // A module that documents its own `429` keeps it.
                     operation
                         .responses
                         .responses
-                        .insert("429".to_string(), too_many_requests.clone().into());
+                        .entry("429".to_string())
+                        .or_insert_with(|| too_many_requests.clone().into());
                 }
             }
         }
