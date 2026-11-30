@@ -2,7 +2,7 @@
 //! written in English. Fails on any French text that comes back into a description, a summary
 //! or an example.
 
-use api_template::endpoints::swagger::ApiDoc;
+use mairie360_api::endpoints::swagger::ApiDoc;
 use utoipa::OpenApi;
 
 /// French texts kept on purpose, removed before the check.

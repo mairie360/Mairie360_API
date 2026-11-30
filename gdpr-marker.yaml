@@ -8,7 +8,7 @@
 # received. The template ships no business endpoint: a new API replaces these steps with its own
 # (see Project_API or Message_API), deliberate errors included.
 version: 1
-target: http://template:3000 # change api name # change port
+target: http://mairie360:3000
 wait: /ready
 # The admin JWT of this run (sub=1, the Admin seeded by liquibase), signed by gdpr_marker_test.sh.
 env: [ADMIN_JWT]

@@ -40,7 +40,7 @@ struct ReadUngrantedTable;
 
 impl ApiRequestDto for ReadUngrantedTable {
     fn query_sql(&self) -> &'static str {
-        "SELECT count(*) FROM projects" // change api role (a table it is not granted)
+        "SELECT count(*) FROM projects"
     }
 
     fn query_params(&self) -> &[QueryParam] {

@@ -16,13 +16,13 @@
 # Exit 0: everything played; 1: a step failed; 2: missing input.
 #
 # The API under test is IMAGE_REF (CI: the image promoted to staging); empty, it is built from
-# development.Dockerfile as template-api:local. Running every operation with k6 (load-test.js) is a
+# development.Dockerfile as mairie360-api:local. Running every operation with k6 (load-test.js) is a
 # follow-up: its load scenarios are too heavy for this stack.
 
 COMPOSE_FILE="docker-compose-gdpr-simulation.yml"
 # COMPOSE_PROJECT_NAME wins over the file's `name:`: a value inherited from the caller could point the
 # `down -v` of this script at another stack and delete its volumes.
-export COMPOSE_PROJECT_NAME="template-api-gdpr-sim"
+export COMPOSE_PROJECT_NAME="mairie360-api-gdpr-sim"
 RUN_DIR="gdpr-simulation"
 DB="mairie_360_database"
 INVENTORY_REF="${GDPR_INVENTORY_REF:-main}"
@@ -34,8 +34,8 @@ fi
 export GDPR_SIMULATION
 
 if [ -z "${IMAGE_REF:-}" ]; then
-    echo "==> [0/5] IMAGE_REF is empty: building template-api:local from development.Dockerfile..."
-    IMAGE_REF="template-api:local" # change api name
+    echo "==> [0/5] IMAGE_REF is empty: building mairie360-api:local from development.Dockerfile..."
+    IMAGE_REF="mairie360-api:local"
     docker build -f development.Dockerfile -t "$IMAGE_REF" . || exit 1
 fi
 export IMAGE_REF

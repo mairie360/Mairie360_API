@@ -10,8 +10,8 @@
 use mairie360_api_lib::test_setup::queries_setup::get_shared_db_as;
 
 /// Postgres role this API connects with in every deployment (Database's `api_roles.sql`).
-/// The template has no role of its own and borrows Core's so its tests run.
-pub const API_DB_ROLE: &str = "core_api"; // change api role (<api>_api)
+/// Core's role until the modules bring their own queries: the server crate has none of its own.
+pub const API_DB_ROLE: &str = "core_api";
 
 /// URL of the shared test database as [`API_DB_ROLE`]: the one the code under test uses.
 pub async fn api_db_url() -> String {

@@ -24,7 +24,7 @@ struct CreateProbeTable;
 
 impl ApiRequestDto for CreateProbeTable {
     fn query_sql(&self) -> &'static str {
-        "CREATE TABLE IF NOT EXISTS template_transaction_probe (label TEXT PRIMARY KEY)"
+        "CREATE TABLE IF NOT EXISTS mairie360_transaction_probe (label TEXT PRIMARY KEY)"
     }
 
     fn query_params(&self) -> &[QueryParam] {
@@ -38,7 +38,7 @@ struct GrantProbeTable;
 
 impl ApiRequestDto for GrantProbeTable {
     fn query_sql(&self) -> &'static str {
-        "GRANT SELECT, INSERT ON template_transaction_probe TO PUBLIC"
+        "GRANT SELECT, INSERT ON mairie360_transaction_probe TO PUBLIC"
     }
 
     fn query_params(&self) -> &[QueryParam] {
@@ -61,7 +61,7 @@ impl InsertProbe {
 
 impl ApiRequestDto for InsertProbe {
     fn query_sql(&self) -> &'static str {
-        "INSERT INTO template_transaction_probe (label) VALUES ($1)"
+        "INSERT INTO mairie360_transaction_probe (label) VALUES ($1)"
     }
 
     fn query_params(&self) -> &[QueryParam] {
@@ -84,7 +84,7 @@ impl CountProbes {
 
 impl ApiRequestDto for CountProbes {
     fn query_sql(&self) -> &'static str {
-        "SELECT count(*) FROM template_transaction_probe WHERE label LIKE $1"
+        "SELECT count(*) FROM mairie360_transaction_probe WHERE label LIKE $1"
     }
 
     fn query_params(&self) -> &[QueryParam] {

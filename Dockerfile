@@ -35,10 +35,8 @@ RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2
 WORKDIR /app
 
-# change api name
-COPY --from=builder /usr/src/app/target/release/api_template /app/template-api
+COPY --from=builder /usr/src/app/target/release/mairie360_api /app/mairie360-api
 
 USER 65532:65532
 
-# change api name
-CMD ["/app/template-api"]
+CMD ["/app/mairie360-api"]

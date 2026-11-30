@@ -3,7 +3,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use actix_web::{http::StatusCode, test, web, App};
-use api_template::endpoints::health::{self, wait_for_postgres}; // change api name
+use mairie360_api::endpoints::health::{self, wait_for_postgres};
 use mairie360_api_lib::state::{AppState, DB_CONNECT_TIMEOUT_ENV};
 use mairie360_api_lib::test_setup::redis_setup::start_redis_container;
 

@@ -1,5 +1,5 @@
 {
-  "name": "Template API integration",
+  "name": "Mairie 360 API integration",
   "_postman_variable_scope": "environment",
   "values": [
     { "key": "baseUrl", "value": "http://localhost:3000", "type": "default", "enabled": true },

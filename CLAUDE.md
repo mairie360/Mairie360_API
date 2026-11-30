@@ -4,16 +4,29 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`API_template` is the scaffold every Mairie 360 Rust API (`Core_API`, `Project_API`, `Calendar_API`,
-`Message_API`, `ELearning_API`) was generated from. Keep it in sync with those siblings: when a
-shared pattern changes there (lib version, `main.rs` bootstrap, Docker/compose files, CI
-workflow, Renovate config), port it here. The crate is `api_template`; every spot a new API must
-rename carries a `change api name` / `change port` marker, on the same line (or on the line just
-above in the `Dockerfile`s, which forbid trailing comments). Any API name, port or URL added to the
-template must get one. The API's Postgres role (`core_api` as a placeholder, the template has none of its own)
-carries a `change api role` marker: `tests/common/mod.rs::API_DB_ROLE`, `tests/db_role_test.rs` and `DB_USER` /
-`DB_PASSWORD` in the four compose files, plus the `-D<role>_password` passed to Liquibase right below them (a
-folded `command:` cannot hold a comment). The template ships no business endpoint on purpose (`v1` is an empty scope).
+`Mairie360_API` is the single business API of Mairie 360. It replaces `Core_API`, `Project_API`,
+`Calendar_API`, `Message_API`, `ELearning_API` and `Compliance_API`: each of them becomes a module
+served by one actix server, documented by one OpenAPI document and published as one image
+(`ghcr.io/mairie360/mairie360-api`) and one contract package (`@mairie360/mairie360-api-openapi`).
+The dedicated auth API only signs users in and out; users, sessions, second factors, passkeys,
+roles and groups are served here.
+
+The repo is a **Cargo workspace**. The root package `mairie360_api` is the server: `src/main.rs`,
+the probes, the merged `endpoints/swagger.rs::ApiDoc` and the test stacks. Each module is a library
+crate under `crates/<module>` (`core`, `project`, `calendar`, `message`, `elearning`,
+`compliance`), added to `[workspace] members` and to the server's dependencies when it is taken
+over. A module keeps the layout it had as an API (`src/endpoints/` mirroring the URL path,
+`src/database/<resource>/<op>/view.rs`) and exposes a `config()` the server mounts and a utoipa
+document the server nests. Until the modules land, `v1` is an empty scope.
+
+Routes keep the paths they had in the former APIs, under `/api/v1`. Where two APIs used the same
+path, the module route moves under a sub-path of its own domain: `GET /api/v1/search` is the one
+global search and each module's search sits under its domain, `/api/v1/admin/users` is Core's, and
+the chat routes Message mounted on the bare `/api/v1/` get their own segment. `/health`, `/ready`,
+Swagger UI and `/api-docs/openapi.json` exist once, for the whole API.
+
+The server connects to Postgres as `core_api` for now (`tests/common/mod.rs::API_DB_ROLE`,
+`DB_USER` in the compose files): the role of the merged API is not decided yet.
 
 ## Commands
 
@@ -87,9 +100,9 @@ So a new endpoint fails the integration stack until the collection tests it. `en
 set no content type.
 
 In those three stacks the API service is `image: ${IMAGE_REF}` (no `build:` block): CI sets `IMAGE_REF` to the
-published `ghcr.io/mairie360/<name>:dev-<sha>` image, and the scripts build `template-api:local` from
+published `ghcr.io/mairie360/mairie360-api:dev-<sha>` image, and the scripts build `mairie360-api:local` from
 `development.Dockerfile` when it is empty. That image is distroless (no shell, no curl), so readiness is a
-`template-ready` sidecar polling `/ready` that dependent services wait on (`service_completed_successfully`). Every
+`mairie360-ready` sidecar polling `/ready` that dependent services wait on (`service_completed_successfully`). Every
 stack sets `API_DOCS_ENABLED=true` (shared `x-common-env` anchor): without it the API serves neither Swagger UI nor
 `/api-docs/openapi.json`, which newman, ZAP and k6 read.
 
@@ -135,7 +148,7 @@ public key alone is a valid configuration.
 
 `load-test.js` is built on `coverage.js`: one handler per operation (`"METHOD /path"`), k6 aborts at init
 otherwise; the spec it reads is the one served by the image under test, saved into the `openapi-spec` volume by
-`template-ready`. Same shape as the five APIs (MAIR-195): the spec is split by HTTP method into a `reads` scenario
+`mairie360-ready`. Same shape as the five APIs (MAIR-195): the spec is split by HTTP method into a `reads` scenario
 (GET, ramp up to 20 VUs, against fixtures created in `setup()` and removed in `teardown()`) and a `writes` scenario
 (every other method, 2 VUs, each handler creating what it needs through `fixture()` and deleting it afterwards, so
 handlers are order-independent), one `p(95)` threshold per `op` tag (200 ms reads, 500 ms writes) and
@@ -154,7 +167,7 @@ Personal data stays out of the logs (MAIR-290): `request_log::request_logger()` 
 context, never by the value it received. `gdpr_marker_test.sh` (`gdpr-marker.yaml` +
 `docker-compose-gdpr-marker.yml`, engine in mairie360/CICD `tests/gdpr/marker`, run by CICD's
 `gdpr_marker` job on the staging image) plays a journey with a marker user and fails when one of its
-values reaches a container log: a new API replaces the template's two steps with its own flows,
+values reaches a container log: each module replaces the two placeholder steps with its own flows,
 deliberate errors included.
 ## Layout
 
@@ -206,7 +219,7 @@ be built on an unreachable database (`tests/health_test.rs::startup_refuses_an_u
 ## Logs and observability (MAIR-503)
 
 Logs and traces come from `mairie360_api_lib::logging::telemetry` (feature `otel`), shared by every API: `main.rs`
-only calls `init_telemetry("template-api")` (`change api name`: the API's service name, e.g. `project-api`) first
+only calls `init_telemetry("mairie360-api")` first
 thing and keeps the guard until exit. Read the lib for the details.
 
 - Logs on stdout in the format of every API: coloured text (`RUST_LOG`, default `info`), one JSON object per line
@@ -234,11 +247,8 @@ thing and keeps the guard until exit. Read the lib for the details.
 `.github/workflows/cicd.yml` calls `mairie360/CICD` `APIs_cicd.yml` on pull requests (lint, build, tests) and
 on pushes to `main` (plus releases and the three stacks). Its `integration_tests`,
 `integration_and_security` and `performance_isolated` jobs run the three `*_test.sh` scripts with
-`IMAGE_REF` set to the `dev-<sha>` image published by `release-dev`; no Postman variable or secret is needed. `renovate.json` deliberately
-overrides the org preset to automerge everything (majors, 0.x, prod `Dockerfile`) with
-`ignoreTests: true` and `platformAutomerge: false`, so PRs merge even when CI fails. That is
-template-only: real APIs keep the standard config (org preset + `cicd_version` custom manager),
-and the README tells new APIs to swap it back. Don't propagate the automerge-all file to siblings.
+`IMAGE_REF` set to the `dev-<sha>` image published by `release-dev`; no Postman variable or secret is needed. `renovate.json` is the standard
+configuration of the APIs (org preset plus the `cicd_version` custom manager).
 
 `auto-approve.yml` calls the reusable auto-approval of mairie360/CICD (same tag on `uses:` and `cicd_version`), which approves a Renovate PR only while Renovate alone wrote and pushed it and takes the approval back after any other push; `pull-requests: write` only (`tests/mair_685_auto_approve.rs`). Both `Dockerfile`s pin their base
 images by digest (`tests/dockerfile_test.rs` enforces it) and build with `--locked`; the production one builds
@@ -256,4 +266,4 @@ Every PR requests a review from the whole team, minus its author: `CarolinHugo`,
 `DB_POOL_MIN_CONNECTIONS` (default 1, sqlx's was 0: the API keeps one connection open, so the first request after a
 pause no longer reconnects), `DB_POOL_MAX_CONNECTIONS` (default 10) and `DB_POOL_IDLE_TIMEOUT_SECS` (default 600). An
 invalid value falls back to its default with a `warn!`. Per-instance values are set by the `Deploiment` chart
-(`APIs.dbPool`); the compose stacks set none and use the defaults. Nothing to wire in the template: the lib does it.
+(`APIs.dbPool`); the compose stacks set none and use the defaults. Nothing to wire here: the lib does it.

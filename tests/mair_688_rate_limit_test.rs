@@ -90,7 +90,7 @@ async fn mair_688_each_user_has_their_own_budget_and_a_429_carries_retry_after()
 
 #[actix_web::test]
 async fn mair_688_the_429_is_documented_on_operations_inheriting_the_jwt_requirement() {
-    use api_template::endpoints::swagger::ApiDoc; // change api name
+    use mairie360_api::endpoints::swagger::ApiDoc;
     use utoipa::OpenApi;
 
     let spec = ApiDoc::openapi();
