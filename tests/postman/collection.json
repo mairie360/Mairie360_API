@@ -29267,6 +29267,9 @@
                   "});",
                   "pm.test('The seeded agents named Test are found (Core part)', function () {",
                   "    pm.expect(pm.response.json().items.some((item) => item.kind === 'agent')).to.be.true;",
+                  "});",
+                  "pm.test('Every module answered: no failed module', function () {",
+                  "    pm.expect(pm.response.json().failed_modules).to.eql([]);",
                   "});"
                 ]
               }

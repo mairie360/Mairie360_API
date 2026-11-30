@@ -346,12 +346,24 @@ async fn mair_1233_the_global_search_refuses_a_bad_query_and_a_missing_token() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-/// No partial answer: when one module cannot search (here Project, on a role without its grants),
-/// the whole search fails instead of silently missing its results.
+/// When one module cannot search (here Project, on a role without its grants), the others still
+/// answer and the failing module is named: the list is partial, and says so.
 #[actix_web::test]
-async fn mair_1233_the_global_search_fails_when_a_module_cannot_search() {
+async fn mair_1233_the_global_search_names_a_module_that_cannot_search() {
+    let (status, body) = global_search("?q=te&limit=20", own_roles().await, true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["failed_modules"], serde_json::json!([]));
+
     let mut modules = own_roles().await;
     modules.project = state_as("calendar_api").await;
-    let (status, _) = global_search("?q=ecole", modules, true).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let (status, body) = global_search("?q=te&limit=20", modules, true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["failed_modules"], serde_json::json!(["project"]));
+    let kinds: Vec<&str> = body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["kind"].as_str())
+        .collect();
+    assert!(!kinds.contains(&"project") && !kinds.contains(&"task"));
 }

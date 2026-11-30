@@ -100,6 +100,7 @@ const reads = createCoverage(
         check(request({ query: { q: 'perf', limit: 8 } }), {
           'global search 200': (r) => r.status === 200,
           'global search answers a list': (r) => r.status === 200 && Array.isArray(r.json('items')),
+          'global search missed no module': (r) => r.status === 200 && r.json('failed_modules').length === 0,
         }),
     },
     moduleHandlers('readHandlers'),

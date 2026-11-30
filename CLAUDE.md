@@ -108,8 +108,9 @@ documents the `429` on every protected operation that does not document its own.
 **Global search** (`src/endpoints/v1/search.rs`): `GET /api/v1/search` asks the search of every
 module at once (`<module>::endpoints::v1::search::endpoint::search_items`, each on the state of its
 module), merges the items (titles starting with the term first, then the most recent) and bounds
-the whole answer by `limit`. A module that cannot search fails the whole search: no partial
-answer. Each module keeps its own search under its domain.
+the whole answer by `limit`. A module that cannot search does not fail the others: the answer is
+still `200` and `failed_modules` names it, so the client can tell the list is partial; only when
+every module fails is the answer `500`. Each module keeps its own search under its domain.
 
 The contract is merged as JSON (`swagger.rs::ApiDoc::openapi()` returns a `serde_json::Value`): a
 schema two modules define differently under one name is renamed after its module in each of them

@@ -3,7 +3,8 @@
 //! Each module answers a search of its own, under its domain (`/user/search`, `/projects/search`,
 //! `/calendar/search`, `/chats/search`, `/formations/search`), with the same item shape. This route
 //! asks them all at once, each on the state of its module (its Postgres role), and merges what
-//! they answer: the caller gets in one call what the front used to gather from five services.
+//! they answer: the caller gets in one call what the front used to gather from five services. A
+//! module that cannot search is named in `failed_modules` and the others still answer.
 
 use actix_web::http::StatusCode;
 use actix_web::{get, web, HttpResponse, Responder, ResponseError};
@@ -106,6 +107,11 @@ pub struct GlobalSearchResult {
     /// At most `limit` results over every module: titles starting with `q` first, then the most
     /// recently changed. Empty when nothing matches.
     items: Vec<GlobalSearchEntry>,
+    /// Modules that could not run their search (`core`, `project`, `calendar`, `message`,
+    /// `elearning`): their results are missing from `items`. Empty when every module answered;
+    /// when it is not, the list is partial and the client should say so.
+    #[schema(example = json!([]))]
+    failed_modules: Vec<String>,
 }
 
 /// Why the global search could not answer.
@@ -135,6 +141,29 @@ impl ResponseError for GlobalSearchError {
     fn error_response(&self) -> HttpResponse {
         HttpResponse::build(self.status_code()).body(self.to_string())
     }
+}
+
+/// Modules asked by the global search.
+const MODULE_COUNT: usize = 5;
+
+/// The items of the modules that answered, and the names of those that could not search (`None`),
+/// each logged: the caller gets a partial list that says what is missing.
+#[must_use]
+pub fn gathered(
+    answers: [(&'static str, Option<Vec<Value>>); MODULE_COUNT],
+) -> (Vec<Value>, Vec<&'static str>) {
+    let mut items = Vec::new();
+    let mut failed = Vec::new();
+    for (module, found) in answers {
+        match found {
+            Some(found) => items.extend(found),
+            None => {
+                tracing::error!(module, "global search: the module could not search");
+                failed.push(module);
+            }
+        }
+    }
+    (items, failed)
 }
 
 /// The best `limit` results of `items`: titles starting with `term` (whatever the case) first,
@@ -173,12 +202,16 @@ pub fn merged(mut items: Vec<Value>, term: &str, limit: u64) -> Vec<Value> {
                    `/chats/search`, `/formations/search`), which stay available to search one \
                    domain only. Titles starting with `q` come first, then the most recently \
                    changed; `limit` bounds the whole answer, not each module.\n\n\
+                   A module that cannot run its search does not fail the others: the answer is \
+                   still `200`, without its results, and `failed_modules` names it so that the \
+                   client can tell the list is partial. Only when every module fails is the \
+                   answer `500`.\n\n\
                    Not cached: the result depends on the term.",
     params(GlobalSearchQuery),
     responses(
         (
             status = 200,
-            description = "At most `limit` results over every module, best match first. Empty when nothing matches.",
+            description = "At most `limit` results over every module that answered, best match first; `failed_modules` lists the modules whose results are missing (empty when all answered). `items` is empty when nothing matches.",
             body = GlobalSearchResult,
             example = json!({
                 "items": [
@@ -198,7 +231,8 @@ pub fn merged(mut items: Vec<Value>, term: &str, limit: u64) -> Vec<Value> {
                         "parent_id": null,
                         "updated_at": "2026-11-18T14:05:00Z"
                     }
-                ]
+                ],
+                "failed_modules": []
             })
         ),
         (
@@ -217,7 +251,7 @@ pub fn merged(mut items: Vec<Value>, term: &str, limit: u64) -> Vec<Value> {
         ),
         (
             status = 500,
-            description = "A module could not run its search: no partial answer is returned.",
+            description = "No module could run its search.",
             body = String,
             content_type = "text/plain",
             example = json!("An error occurred while accessing the database.")
@@ -273,21 +307,21 @@ pub async fn global_search(
             limit
         ),
     );
-    let mut items = Vec::new();
-    for (module, found) in [
+    let (items, failed_modules) = gathered([
         ("core", core),
         ("project", project),
         ("calendar", calendar),
         ("message", message),
         ("elearning", elearning),
-    ] {
-        let Some(found) = found else {
-            tracing::error!(module, "global search: the module could not search");
-            return Err(GlobalSearchError::Unavailable);
-        };
-        items.extend(found);
+    ]);
+    // Nothing to answer with when every module failed: that is an error, not an empty result.
+    if failed_modules.len() == MODULE_COUNT {
+        return Err(GlobalSearchError::Unavailable);
     }
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "items": merged(items, term, limit) })))
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "items": merged(items, term, limit),
+        "failed_modules": failed_modules,
+    })))
 }
 
 #[derive(OpenApi)]
@@ -352,6 +386,30 @@ mod tests {
             .map(|item| item["kind"].as_str().unwrap().to_owned())
             .collect();
         assert_eq!(order, ["event", "project", "agent", "task"]);
+    }
+
+    #[test]
+    fn a_failing_module_is_named_and_the_others_still_answer() {
+        let found = |kind: &str| Some(vec![item(kind, "Voirie", "2026-11-20T09:00:00Z")]);
+        let (items, failed) = gathered([
+            ("core", found("agent")),
+            ("project", None),
+            ("calendar", found("event")),
+            ("message", None),
+            ("elearning", Some(Vec::new())),
+        ]);
+        assert_eq!(items.len(), 2);
+        assert_eq!(failed, ["project", "message"]);
+
+        let (items, failed) = gathered([
+            ("core", None),
+            ("project", None),
+            ("calendar", None),
+            ("message", None),
+            ("elearning", None),
+        ]);
+        assert!(items.is_empty());
+        assert_eq!(failed.len(), MODULE_COUNT);
     }
 
     #[test]
