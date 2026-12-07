@@ -333,6 +333,8 @@ impl ApiRequestDto for GetChatHeaderQueryView {
                  COALESCE((SELECT uc.unread_count FROM unread_counters uc \
                            WHERE uc.conversation_id = c.id AND uc.user_id = $2), 0) AS unread_count, \
                  c.last_activity_at, \
+                 last_message.content AS last_message, \
+                 last_message.created_at AS last_message_at, \
                  COALESCE(latest.updated_at, c.last_activity_at) AS latest_change_at, \
                  COALESCE(latest.id, 0) AS latest_change_id \
              FROM conversations c \
@@ -340,6 +342,11 @@ impl ApiRequestDto for GetChatHeaderQueryView {
                  SELECT lm.updated_at, lm.id FROM messages lm WHERE lm.conversation_id = c.id \
                  ORDER BY lm.updated_at DESC, lm.id DESC LIMIT 1 \
              ) latest ON TRUE \
+             LEFT JOIN LATERAL ( \
+                 SELECT left(lm.content, 200) AS content, lm.created_at FROM messages lm \
+                 WHERE lm.conversation_id = c.id AND lm.deleted_at IS NULL AND lm.kind = 'user' \
+                 ORDER BY lm.created_at DESC, lm.id DESC LIMIT 1 \
+             ) last_message ON TRUE \
              LEFT JOIN users low ON low.id = c.direct_user_low \
              LEFT JOIN users high ON high.id = c.direct_user_high \
              LEFT JOIN users other ON other.id = CASE c.direct_user_low \

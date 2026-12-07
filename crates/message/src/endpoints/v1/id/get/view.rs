@@ -795,6 +795,8 @@ mod tests {
             8,
             0,
             Utc::now(),
+            None,
+            None,
         )
     }
 
