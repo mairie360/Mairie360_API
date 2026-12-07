@@ -76,7 +76,7 @@ impl ResponseError for PasskeyError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::AlreadyRegistered => StatusCode::CONFLICT,
             Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
-            Self::ReverificationFailed => StatusCode::FORBIDDEN,
+            Self::ReverificationFailed => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ReverificationUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -299,7 +299,7 @@ pub async fn list_my_passkeys(
                    keyboard owns the account, the current password (`current_password`) or a \
                    second-factor code (`code`: TOTP, or an unused backup code when the policy \
                    accepts them). The session JWT alone never adds a passkey, even right after a \
-                   sign-in. A wrong proof answers `403` and starts nothing.\n\n\
+                   sign-in. A wrong proof answers `422` and starts nothing.\n\n\
                    Rate limited per user, like the second-factor codes; a password check also \
                    spends the per-user password budget.",
     request_body(
@@ -340,7 +340,14 @@ pub async fn list_my_passkeys(
         ),
         (
             status = 403,
-            description = "The administrator does not accept passkeys (two-factor policy), or the current password or the second-factor code is wrong (also when the account has no second factor).",
+            description = "The administrator does not accept passkeys (two-factor policy).",
+            body = String,
+            content_type = "text/plain",
+            example = json!("Passkeys are not allowed on this instance.")
+        ),
+        (
+            status = 422,
+            description = "The current password or the second-factor code is wrong (also when the account has no second factor, or when the code was already spent). Distinct from `403` so that the screen can ask for the proof again instead of saying passkeys are refused.",
             body = String,
             content_type = "text/plain",
             example = json!("The current password or the code is incorrect.")

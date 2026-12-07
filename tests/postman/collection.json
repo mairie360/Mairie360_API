@@ -33449,8 +33449,8 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"Status is 403\", function () {",
-                      "    pm.response.to.have.status(403);",
+                      "pm.test(\"Status is 422\", function () {",
+                      "    pm.response.to.have.status(422);",
                       "});"
                     ]
                   }

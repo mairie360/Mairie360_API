@@ -610,10 +610,13 @@ async fn mair_1286_a_session_jwt_alone_never_starts_a_passkey_registration() {
         ),
         (
             json!({ "current_password": "Wrong!Pass123" }),
-            StatusCode::FORBIDDEN,
+            StatusCode::UNPROCESSABLE_ENTITY,
         ),
         // The account has no second factor: a code proves nothing.
-        (json!({ "code": "123456" }), StatusCode::FORBIDDEN),
+        (
+            json!({ "code": "123456" }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
     ] {
         let (status, _, _) = json_of!(app, post(OPTIONS, &body).insert_header(auth.clone()));
         assert_eq!(status, expected, "{body}");
@@ -696,5 +699,5 @@ async fn mair_1286_a_totp_code_starts_the_registration_once() {
 
     // The step is spent: the same code does not prove anything a second time.
     let (status, _, _) = json_of!(app, post(OPTIONS, &code).insert_header(auth));
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
