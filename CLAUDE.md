@@ -48,7 +48,10 @@ pool and Redis.
 this API (`tests/mair_1239_authentication_split.rs`). Both services work on the same Postgres
 database (each under its own role) and the same Redis, with the same key prefix (none in the
 stacks): the tokens one writes are read by the other (invitation and e-mail change tokens written
-here, session state and revocation list written by both).
+here, session state and revocation list written by both). Both publish a revoked session through the lib's
+`jwt_manager::publish_revoked_sessions` (`core_api::session_revocation`, MAIR-1292): each write is
+retried before a `[CRITICAL]` log, and the lib keeps a state it read from Postgres at most 60 s, so a
+revocation Redis missed is still refused within a minute.
 
 - **What stays here**: the accounts and their administration, the other `/sessions/*` routes (list,
   history, logout by JWT, revoke, report), the account security routes (`/user/me/2fa/*`,
