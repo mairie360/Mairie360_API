@@ -25,11 +25,21 @@ pub struct ErasureView {
     /// refuses their JWTs anyway, the other APIs only once they expire.
     #[schema(example = true)]
     pub revocation_published: bool,
+    /// Steps of the erasure the compliance service has not finished yet (`resend`, `database`,
+    /// `s3`, `redis`, `backup_key`): it retries them in the background. Empty once the account
+    /// is erased everywhere.
+    #[schema(example = json!([]))]
+    pub pending_steps: Vec<String>,
 }
 
 impl ErasureView {
+    /// The database step ran during this request.
     #[must_use]
-    pub const fn new(result: &AnonymizeUserResult, revocation_published: bool) -> Self {
+    pub fn new(
+        result: &AnonymizeUserResult,
+        revocation_published: bool,
+        pending_steps: Vec<String>,
+    ) -> Self {
         Self {
             user_id: result.user_id,
             already_anonymized: result.already_anonymized,
@@ -37,6 +47,26 @@ impl ErasureView {
             deleted_private_events: result.deleted_private_events,
             revoked_sessions: result.revoked_sessions.len(),
             revocation_published,
+            pending_steps,
+        }
+    }
+
+    /// The database step did not run during this request: done by an earlier one
+    /// (`already_anonymized`), or still waiting for an earlier step the service retries.
+    #[must_use]
+    pub const fn without_anonymization(
+        user_id: i32,
+        already_anonymized: bool,
+        pending_steps: Vec<String>,
+    ) -> Self {
+        Self {
+            user_id,
+            already_anonymized,
+            handed_over_to: None,
+            deleted_private_events: None,
+            revoked_sessions: 0,
+            revocation_published: true,
+            pending_steps,
         }
     }
 }

@@ -41621,6 +41621,7 @@
                       "    const body = pm.response.json();",
                       "    pm.expect(body.user_id).to.eql(Number(pm.environment.get(\"erased_user_id\")));",
                       "    pm.expect(body.already_anonymized).to.eql(false);",
+                      "    pm.expect(body.pending_steps).to.eql([]);",
                       "});"
                     ]
                   }
@@ -41646,6 +41647,101 @@
                     "users",
                     "{{erased_user_id}}",
                     "erase"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "MAIR-1314 The compliance service ran every step of the erasure",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// Sent to the compliance service of the stack, under its own contract: not an operation of this API.",
+                      "pm.variables.set('openapi_contract', 'skip');"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "pm.test('Every step is done, the database one included', function () {",
+                      "    const steps = pm.response.json();",
+                      "    pm.expect(steps.map((s) => s.step)).to.include.members(['resend', 'database', 's3', 'redis', 'backup_key']);",
+                      "    steps.forEach((s) => pm.expect(s.status, s.step).to.eql('done'));",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "X-Internal-Token",
+                    "value": "{{complianceToken}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{complianceBaseUrl}}/api/v1/erasures/{{erased_user_id}}",
+                  "host": [
+                    "{{complianceBaseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "erasures",
+                    "{{erased_user_id}}"
+                  ]
+                }
+              }
+            },
+            {
+              "name": "MAIR-1314 The refused erasure of the seeded administrator never reached the compliance service",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// Sent to the compliance service of the stack, under its own contract: not an operation of this API.",
+                      "pm.variables.set('openapi_contract', 'skip');"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Status is 404: no step was recorded', () => pm.response.to.have.status(404));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "X-Internal-Token",
+                    "value": "{{complianceToken}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{complianceBaseUrl}}/api/v1/erasures/{{admin_user_id}}",
+                  "host": [
+                    "{{complianceBaseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "erasures",
+                    "{{admin_user_id}}"
                   ]
                 }
               }

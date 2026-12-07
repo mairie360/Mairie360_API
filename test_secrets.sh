@@ -9,7 +9,8 @@
 # the private key goes to the authentication API alone, and this script signs with it the tokens
 # the runners need, the way that API signs them. No key or token valid anywhere is committed.
 #
-# Exports JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, TOTP_ENCRYPTION_KEY, INTERNAL_API_TOKEN and ADMIN_JWT
+# Exports JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, TOTP_ENCRYPTION_KEY, INTERNAL_API_TOKEN,
+# COMPLIANCE_API_TOKEN and ADMIN_JWT
 # (user 1, the Admin seeded by liquibase, valid 2 hours) and defines sign_jwt and sign_jwt_file.
 # Needs openssl 3.
 
@@ -33,6 +34,13 @@ if [ -z "${INTERNAL_API_TOKEN:-}" ]; then
     INTERNAL_API_TOKEN="$(openssl rand -hex 32)" || return 1
 fi
 export INTERNAL_API_TOKEN
+
+# Service secret of the compliance service, which this API presents to have an account erased:
+# both get it. At least 32 characters.
+if [ -z "${COMPLIANCE_API_TOKEN:-}" ]; then
+    COMPLIANCE_API_TOKEN="$(openssl rand -hex 32)" || return 1
+fi
+export COMPLIANCE_API_TOKEN
 
 # Base64url without padding, from stdin.
 b64url() {
