@@ -53,6 +53,14 @@ if ! docker compose -f "$COMPOSE_FILE" logs --no-color > "$REPORT_DIR/containers
     echo "Could not save the container logs: the marker search would not be reliable."
     exit 1
 fi
+# The service secrets of the run are credentials: none may appear in a log (the API presents them
+# to the authentication API and to the compliance service on every call).
+for secret in "${INTERNAL_API_TOKEN:-}" "${COMPLIANCE_API_TOKEN:-}"; do
+    if [ -n "$secret" ] && grep -qF -- "$secret" "$REPORT_DIR/containers.log"; then
+        echo "A service secret of the run appears in the container logs."
+        exit 1
+    fi
+done
 docker compose -f "$COMPOSE_FILE" logs --no-color --tail 40 gdpr-marker
 docker compose -f "$COMPOSE_FILE" down -v
 
