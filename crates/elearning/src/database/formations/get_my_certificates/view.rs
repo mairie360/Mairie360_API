@@ -5,16 +5,20 @@ use mairie360_api_lib::database::db_interface::{
 
 /// The formations a user completed during a calendar year, with what their attestation states
 /// (MAIR-1149): the user's name, the title and category of each formation, its completion date and
-/// its training duration. One row per formation, by completion date then id.
+/// its training duration. One row per formation, by completion date then id, at most `limit` rows.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GetMyCertificatesQueryView {
     params: Vec<QueryParam>,
 }
 
 impl GetMyCertificatesQueryView {
-    pub fn new(user_id: u64, year: i32) -> Self {
+    pub fn new(user_id: u64, year: i32, limit: u32) -> Self {
         Self {
-            params: vec![QueryParam::I32(id_to_sql(user_id)), QueryParam::I32(year)],
+            params: vec![
+                QueryParam::I32(id_to_sql(user_id)),
+                QueryParam::I32(year),
+                QueryParam::I64(i64::from(limit)),
+            ],
         }
     }
 
@@ -43,6 +47,7 @@ impl ApiRequestDto for GetMyCertificatesQueryView {
                 AND uc.completed_at >= make_date($2, 1, 1) \
                 AND uc.completed_at < make_date($2 + 1, 1, 1) \
             ORDER BY uc.completed_at, c.id \
+            LIMIT $3 \
          ) t"
     }
 
