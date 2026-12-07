@@ -79,8 +79,6 @@ impl ChatView {
         member_count: u32,
         unread_count: i32,
         last_activity_at: DateTime<Utc>,
-        last_message: Option<String>,
-        last_message_at: Option<DateTime<Utc>>,
     ) -> Self {
         Self {
             id,
@@ -90,9 +88,20 @@ impl ChatView {
             member_count,
             unread_count,
             last_activity_at,
-            last_message,
-            last_message_at,
+            last_message: None,
+            last_message_at: None,
         }
+    }
+
+    /// The latest message of the chat that is not deleted (none for a chat without one).
+    pub fn with_last_message(
+        mut self,
+        last_message: Option<String>,
+        last_message_at: Option<DateTime<Utc>>,
+    ) -> Self {
+        self.last_message = last_message;
+        self.last_message_at = last_message_at;
+        self
     }
 
     pub fn id(&self) -> u64 {
@@ -142,9 +151,8 @@ impl From<GetChatsQueryResultView> for ChatView {
             u32::try_from(result.member_count).unwrap_or_default(),
             result.unread_count,
             result.last_activity_at,
-            result.last_message,
-            result.last_message_at,
         )
+        .with_last_message(result.last_message, result.last_message_at)
     }
 }
 
