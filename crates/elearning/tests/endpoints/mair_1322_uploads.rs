@@ -1,4 +1,4 @@
-//! MAIR-1322: an administrator uploads the PDF or the video of a new content. The API signs a
+//! An administrator uploads the PDF or the video of a new content. The API signs a
 //! `PUT` URL (`POST /api/v1/admin/elearning/uploads/`), the browser sends the file to the bucket,
 //! then the formation names the key on the content; the API checks the file was sent and a learner
 //! opens it through the usual presigned view URL.
