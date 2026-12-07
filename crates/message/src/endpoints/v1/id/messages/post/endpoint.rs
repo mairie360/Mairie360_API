@@ -151,9 +151,9 @@ async fn trigger_post_message(
                    signal. A tag the author may not make answers `400` and posts nothing.\n\n \
                    In a **direct** chat, a participant who hid it sees it again (in `GET /api/v1/chats/`, with this \
                    message unread, and on their WebSocket): a direct chat is only hidden until its next message.\n\n \
-                   Only the members of the chat may post. An administrator who is not a member gets `403` \
-                   (administrators read and moderate, they do not take part); anyone else gets the same `404` \
-                   as for an unknown chat.",
+                   Only the members of the chat may post. An administrator who is not a member of a group chat \
+                   gets `403` (administrators read and moderate, they do not take part); anyone else, an \
+                   administrator outside a direct chat included, gets the same `404` as for an unknown chat.",
     responses(
         (
             status = 200,
@@ -204,7 +204,7 @@ async fn trigger_post_message(
         ),
         (
             status = 404,
-            description = "No chat matches `chat_id`, or the caller is neither one of its members nor an administrator (both cases are deliberately indistinguishable).",
+            description = "No chat matches `chat_id`, or the caller is neither one of its members nor an administrator (never for a direct chat the administrator is not in) (both cases are deliberately indistinguishable).",
             body = String,
             content_type = "text/plain",
             example = json!("Unknown chat.")

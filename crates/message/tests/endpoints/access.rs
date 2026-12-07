@@ -572,7 +572,8 @@ async fn direct_chat_keeps_its_two_participants() {
     );
     let chat = body["id"].as_u64().unwrap();
 
-    for user in [alice, admin] {
+    {
+        let user = alice;
         let (status, body) = send!(
             app,
             request(
@@ -593,6 +594,26 @@ async fn direct_chat_keeps_its_two_participants() {
         );
         assert_eq!(status, StatusCode::FORBIDDEN, "{user}");
     }
+    // MAIR-1310: an administrator who is not a participant does not even see it.
+    let (status, _) = send!(
+        app,
+        request(
+            Method::POST,
+            &format!("/api/v1/chats/{chat}/users/"),
+            Some(admin)
+        )
+        .set_json(json!({ "users_id": [carol] }))
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send!(
+        app,
+        request(
+            Method::DELETE,
+            &format!("/api/v1/chats/{chat}/users/{bob}/"),
+            Some(admin)
+        )
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
     // Its creator may not delete it for both; an administrator may (moderation).
     let (status, _) = send!(
         app,
