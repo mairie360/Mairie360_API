@@ -61,7 +61,8 @@ pub struct ChatView {
     /// not move it.
     #[schema(value_type = String, format = DateTime, example = "2026-09-16T09:12:00.482113Z")]
     last_activity_at: DateTime<Utc>,
-    /// Start (200 characters) of the latest message of the chat that is not deleted, to preview it
+    /// Start (200 characters) of the latest message of the chat written by a member and not deleted (system
+    /// notes such as member changes are skipped), to preview it
     /// in the list. `null` for a chat without message.
     #[schema(example = "See you at 5 pm", nullable = true, required = true)]
     last_message: Option<String>,
@@ -93,7 +94,7 @@ impl ChatView {
         }
     }
 
-    /// The latest message of the chat that is not deleted (none for a chat without one).
+    /// The latest message written by a member and not deleted, system notes skipped (none for a chat without one).
     pub fn with_last_message(
         mut self,
         last_message: Option<String>,

@@ -192,7 +192,8 @@ pub struct GetChatsQueryResultView {
     pub unread_count: i32,
     /// Creation of the chat or last change of one of its messages (posted, edited, deleted).
     pub last_activity_at: chrono::DateTime<chrono::Utc>,
-    /// Start (200 characters) of the latest message that is not deleted, `None` for a chat without one.
+    /// Start (200 characters) of the latest message written by a member that is not deleted (system notes,
+    /// which have no text, are skipped), `None` for a chat without one.
     #[serde(default)]
     pub last_message: Option<String>,
     /// Sending date of that message.
