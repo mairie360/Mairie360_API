@@ -230,7 +230,10 @@ fn request(
     let mut uri = path
         .replace("{chat_id}", &f.chat.to_string())
         .replace("{message_id}", &f.message.to_string())
-        .replace("{user_id}", &f.extra.to_string());
+        .replace("{user_id}", &f.extra.to_string())
+        // The matrix app runs without storage: an allowed caller gets the 503 of the attachments,
+        // whatever the id.
+        .replace("{attachment_id}", "1");
     // Required query parameters (MAIR-1155).
     match name {
         "GET /api/v1/chats/{chat_id}/search/" => uri.push_str("?q=Message"),

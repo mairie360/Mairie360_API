@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use actix_web::web;
 use mairie360_api_lib::state::AppState;
+use object_storage::FileStorage;
 
 use realtime::event_manager::start_internal_event_listener;
 use realtime::relay::RedisRelay;
@@ -25,6 +26,8 @@ use realtime::relay::RedisRelay;
 pub struct MessageModule {
     pub state: web::Data<AppState>,
     pub realtime: web::Data<realtime::state::AppState>,
+    /// The object storage of the attachments; without it they answer `503`.
+    pub storage: Option<web::Data<dyn FileStorage>>,
 }
 
 impl MessageModule {
@@ -46,6 +49,7 @@ impl MessageModule {
         Self {
             state,
             realtime: web::Data::from(realtime),
+            storage: None,
         }
     }
 
@@ -57,6 +61,14 @@ impl MessageModule {
         Self {
             state,
             realtime: web::Data::new(realtime::state::AppState::new(bus_tx, None)),
+            storage: None,
         }
+    }
+
+    /// The module with `storage` for the attachments (the bucket of the API, `messages/` prefix).
+    #[must_use]
+    pub fn with_storage(mut self, storage: web::Data<dyn FileStorage>) -> Self {
+        self.storage = Some(storage);
+        self
     }
 }

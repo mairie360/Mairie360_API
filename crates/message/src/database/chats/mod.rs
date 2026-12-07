@@ -2,6 +2,7 @@ pub mod access;
 pub mod acknowledge_read;
 pub mod add_message_to_chat;
 pub mod add_users_to_chat;
+pub mod attachments;
 pub mod create_chat;
 pub mod delete_chat;
 pub mod delete_empty_chat;

@@ -183,7 +183,8 @@ async fn trigger_patch_message(
                 "mentions_everyone": false,
                 "group_mentions": [],
                 "links": [{ "kind": "project", "id": 12 }],
-                "reactions": [{ "emoji": "👍", "count": 1, "user_ids": [51] }]
+                "reactions": [{ "emoji": "👍", "count": 1, "user_ids": [51] }],
+                "attachments": []
             })
         ),
         (

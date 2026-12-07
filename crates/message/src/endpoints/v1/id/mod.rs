@@ -1,4 +1,5 @@
 pub mod access;
+pub mod attachments;
 pub mod delete;
 pub mod doc;
 pub mod get;
@@ -31,6 +32,7 @@ impl ChatPathParams {
 pub fn config(cfg: &mut actix_web::web::ServiceConfig) {
     cfg.service(
         actix_web::web::scope("/{chat_id}")
+            .configure(attachments::config)
             .service(delete::endpoint::delete_chat)
             .service(get::endpoint::get_chat)
             .configure(mention_groups::config)

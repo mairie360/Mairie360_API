@@ -1,7 +1,9 @@
 use chrono::{DateTime, Utc};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::database::chats::get_chat::view::{LinkRow, Message, ReactionRow, SystemEventRow};
+use crate::database::chats::get_chat::view::{
+    AttachmentRow, LinkRow, Message, ReactionRow, SystemEventRow,
+};
 use crate::database::ids::{bigint_from_sql, id_from_sql};
 use crate::endpoints::v1::get::view::ChatView;
 use crate::endpoints::validation::{Validate, ValidationError, MAX_MESSAGE_ID};
@@ -397,6 +399,44 @@ impl From<ReactionRow> for ReactionView {
     }
 }
 
+/// A file attached to a message.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ToSchema)]
+pub struct AttachmentView {
+    /// Id of the attachment, for its download URL.
+    #[schema(example = 31)]
+    id: u64,
+    /// Name the author gave the file.
+    #[schema(example = "Compte rendu.pdf")]
+    file_name: String,
+    /// MIME type of the file.
+    #[schema(example = "application/pdf")]
+    content_type: String,
+    /// Size of the file in bytes.
+    #[schema(example = 245_760)]
+    size_bytes: u64,
+}
+
+impl AttachmentView {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn file_name(&self) -> &str {
+        &self.file_name
+    }
+}
+
+impl From<AttachmentRow> for AttachmentView {
+    fn from(row: AttachmentRow) -> Self {
+        Self {
+            id: bigint_from_sql(row.id),
+            file_name: row.file_name,
+            content_type: row.content_type,
+            size_bytes: u64::try_from(row.size_bytes).unwrap_or_default(),
+        }
+    }
+}
+
 /// A message of a chat.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, ToSchema)]
 pub struct MessageView {
@@ -453,6 +493,9 @@ pub struct MessageView {
     /// Reactions, one entry per emoji in the order of its first reaction; empty for a deleted
     /// message and a system note.
     reactions: Vec<ReactionView>,
+    /// Files attached to the message, in upload order; empty for a deleted message. A member gets
+    /// a download URL from `GET /api/v1/chats/{chat_id}/attachments/{attachment_id}/`.
+    attachments: Vec<AttachmentView>,
 }
 
 impl MessageView {
@@ -480,6 +523,7 @@ impl MessageView {
             group_mentions: Vec::new(),
             links: Vec::new(),
             reactions: Vec::new(),
+            attachments: Vec::new(),
         }
     }
 
@@ -564,6 +608,10 @@ impl MessageView {
     pub fn reactions(&self) -> &[ReactionView] {
         &self.reactions
     }
+
+    pub fn attachments(&self) -> &[AttachmentView] {
+        &self.attachments
+    }
 }
 
 impl From<Message> for MessageView {
@@ -632,6 +680,11 @@ impl From<Message> for MessageView {
             .reactions
             .into_iter()
             .map(ReactionView::from)
+            .collect();
+        view.attachments = message
+            .attachments
+            .into_iter()
+            .map(AttachmentView::from)
             .collect();
         view
     }
@@ -783,6 +836,7 @@ mod tests {
             group_mentions: vec![],
             links: vec![],
             reactions: vec![],
+            attachments: vec![],
         }
     }
 

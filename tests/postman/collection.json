@@ -23183,6 +23183,853 @@
           ]
         },
         {
+          "name": "Attachments (MAIR-1321)",
+          "item": [
+            {
+              "name": "MAIR-1321 A page cannot be attached",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "});",
+                      "pm.test(\"The answer says why\", function () {",
+                      "    pm.expect(pm.response.text()).to.include(\"content_type\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/attachments/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "attachments",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"file_name\": \"page.html\",\n  \"content_type\": \"text/html\",\n  \"size_bytes\": 25\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 A file above 25 MiB is refused",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "});",
+                      "pm.test(\"The answer says why\", function () {",
+                      "    pm.expect(pm.response.text()).to.include(\"size_bytes\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/attachments/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "attachments",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"file_name\": \"gros.pdf\",\n  \"content_type\": \"application/pdf\",\n  \"size_bytes\": 26214401\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 A user outside the chat cannot attach a file",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () {",
+                      "    pm.response.to.have.status(404);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_third}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/attachments/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "attachments",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"file_name\": \"Compte rendu été.pdf\",\n  \"content_type\": \"application/pdf\",\n  \"size_bytes\": 25\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 Sign the upload of a PDF",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"The answer gives a PUT URL in the messages of the chat\", function () {",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.method).to.eql(\"PUT\");",
+                      "    pm.expect(body.headers[\"Content-Type\"]).to.eql(\"application/pdf\");",
+                      "    pm.expect(body.upload_url).to.include(\"/messages/\" + pm.environment.get(\"chat_id\") + \"/\");",
+                      "    pm.expect(body.upload_url).to.not.include(\"Compte\");",
+                      "    pm.expect(body.id).to.be.a(\"number\").above(0);",
+                      "    pm.expect(body.expires_in_seconds).to.be.above(0);",
+                      "    pm.environment.set(\"mair_1321_attachment_id\", String(body.id));",
+                      "    pm.environment.set(\"mair_1321_upload_url\", body.upload_url);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/attachments/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "attachments",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"file_name\": \"Compte rendu été.pdf\",\n  \"content_type\": \"application/pdf\",\n  \"size_bytes\": 25\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 A message naming a file not sent yet is refused",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// ids must be JSON numbers, not strings.",
+                      "pm.request.body.raw = JSON.stringify({ content: '', attachment_ids: [Number(pm.environment.get('mair_1321_attachment_id'))] });"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "});",
+                      "pm.test(\"The answer says why\", function () {",
+                      "    pm.expect(pm.response.text()).to.include(\"was not received\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/messages/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "messages",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"content\": \"\",\n  \"attachment_ids\": [\n    0\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 The browser sends the PDF to the signed URL",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/pdf",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{mair_1321_upload_url}}"
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "%PDF-1.4 mairie360 newman"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 Another member cannot send the file of the admin",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// ids must be JSON numbers, not strings.",
+                      "pm.request.body.raw = JSON.stringify({ content: '', attachment_ids: [Number(pm.environment.get('mair_1321_attachment_id'))] });"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "});",
+                      "pm.test(\"The answer says why\", function () {",
+                      "    pm.expect(pm.response.text()).to.include(\"not a pending upload\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_agent}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/messages/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "messages",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"content\": \"\",\n  \"attachment_ids\": [\n    0\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 Post a message carrying only the file",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// ids must be JSON numbers, not strings.",
+                      "pm.request.body.raw = JSON.stringify({ content: '', attachment_ids: [Number(pm.environment.get('mair_1321_attachment_id'))] });"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"The message carries the file\", function () {",
+                      "    const message = pm.response.json().message;",
+                      "    pm.expect(message.content).to.eql(\"\");",
+                      "    pm.expect(message.attachments).to.eql([{ id: Number(pm.environment.get(\"mair_1321_attachment_id\")), file_name: \"Compte rendu été.pdf\", content_type: \"application/pdf\", size_bytes: 25 }]);",
+                      "    pm.environment.set(\"mair_1321_message_id\", String(pm.response.json().id));",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/messages/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "messages",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"content\": \"\",\n  \"attachment_ids\": [\n    0\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 The same file cannot be sent twice",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// ids must be JSON numbers, not strings.",
+                      "pm.request.body.raw = JSON.stringify({ content: '', attachment_ids: [Number(pm.environment.get('mair_1321_attachment_id'))] });"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "});",
+                      "pm.test(\"The answer says why\", function () {",
+                      "    pm.expect(pm.response.text()).to.include(\"not a pending upload\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/messages/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "messages",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"content\": \"\",\n  \"attachment_ids\": [\n    0\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 The agent reads the message with its file",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"The history carries the file\", function () {",
+                      "    const id = Number(pm.environment.get(\"mair_1321_message_id\"));",
+                      "    const message = pm.response.json().messages.find((m) => m.id === id);",
+                      "    pm.expect(message.attachments.map((a) => a.file_name)).to.eql([\"Compte rendu été.pdf\"]);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_agent}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 The agent gets the download URL",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"The URL downloads the file under its name\", function () {",
+                      "    const body = pm.response.json();",
+                      "    pm.expect(body.file_name).to.eql(\"Compte rendu été.pdf\");",
+                      "    pm.expect(body.content_type).to.eql(\"application/pdf\");",
+                      "    pm.expect(body.size_bytes).to.eql(25);",
+                      "    pm.expect(body.url).to.include(\"response-content-disposition=attachment\");",
+                      "    pm.environment.set(\"mair_1321_download_url\", body.url);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_agent}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/attachments/{{mair_1321_attachment_id}}/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "attachments",
+                    "{{mair_1321_attachment_id}}",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 The download URL gives the bytes that were sent",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"Same bytes\", function () {",
+                      "    pm.expect(pm.response.text()).to.eql(\"%PDF-1.4 mairie360 newman\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{mair_1321_download_url}}"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 A user outside the chat cannot download the file",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () {",
+                      "    pm.response.to.have.status(404);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_third}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/attachments/{{mair_1321_attachment_id}}/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "attachments",
+                    "{{mair_1321_attachment_id}}",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 An unknown attachment answers 404",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () {",
+                      "    pm.response.to.have.status(404);",
+                      "});",
+                      "pm.test(\"The answer says why\", function () {",
+                      "    pm.expect(pm.response.text()).to.include(\"Unknown attachment.\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_agent}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/attachments/999999999/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "attachments",
+                    "999999999",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 Delete the message carrying the file",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 204\", function () {",
+                      "    pm.response.to.have.status(204);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/messages/{{mair_1321_message_id}}/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "messages",
+                    "{{mair_1321_message_id}}",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1321 The file of a deleted message is no longer downloadable",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 404\", function () {",
+                      "    pm.response.to.have.status(404);",
+                      "});",
+                      "pm.test(\"The answer says why\", function () {",
+                      "    pm.expect(pm.response.text()).to.include(\"Unknown attachment.\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_agent}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/chats/{{chat_id}}/attachments/{{mair_1321_attachment_id}}/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "chats",
+                    "{{chat_id}}",
+                    "attachments",
+                    "{{mair_1321_attachment_id}}",
+                    ""
+                  ]
+                }
+              },
+              "response": []
+            }
+          ]
+        },
+        {
           "name": "Cleanup",
           "item": [
             {
