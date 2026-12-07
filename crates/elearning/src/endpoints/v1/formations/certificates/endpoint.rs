@@ -14,8 +14,14 @@ use crate::error::log_error;
 pub enum GetCertificatesError {
     InvalidYear,
     NoneCompleted,
+    TooMany,
     DatabaseError,
+    RenderError,
 }
+
+/// Attestations one yearly export holds at most: beyond it the route answers `413`, so one request
+/// never renders an unbounded PDF.
+pub const MAX_CERTIFICATES_PER_EXPORT: usize = 200;
 
 impl std::fmt::Display for GetCertificatesError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -26,8 +32,16 @@ impl std::fmt::Display for GetCertificatesError {
             GetCertificatesError::NoneCompleted => {
                 write!(f, "You completed no formation during this year.")
             }
+            GetCertificatesError::TooMany => write!(
+                f,
+                "More than {MAX_CERTIFICATES_PER_EXPORT} formations completed this year: download \
+                 their attestations one by one."
+            ),
             GetCertificatesError::DatabaseError => {
                 write!(f, "An error occurred while accessing the database.")
+            }
+            GetCertificatesError::RenderError => {
+                write!(f, "The attestations could not be generated.")
             }
         }
     }
@@ -38,7 +52,10 @@ impl ResponseError for GetCertificatesError {
         match self {
             GetCertificatesError::InvalidYear => StatusCode::BAD_REQUEST,
             GetCertificatesError::NoneCompleted => StatusCode::NOT_FOUND,
-            GetCertificatesError::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
+            GetCertificatesError::TooMany => StatusCode::PAYLOAD_TOO_LARGE,
+            GetCertificatesError::DatabaseError | GetCertificatesError::RenderError => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
         }
     }
 
@@ -63,7 +80,9 @@ async fn trigger_get_certificates(
     user_id: u64,
     year: i32,
 ) -> Result<Vec<u8>, GetCertificatesError> {
-    let view = GetMyCertificatesQueryView::new(user_id, year);
+    // One row more than the cap tells an export over it from one exactly at it.
+    let limit = u32::try_from(MAX_CERTIFICATES_PER_EXPORT + 1).unwrap_or(u32::MAX);
+    let view = GetMyCertificatesQueryView::new(user_id, year, limit);
     let rows: Vec<CompletedFormationRow> =
         state
             .get_smart_db()
@@ -76,8 +95,18 @@ async fn trigger_get_certificates(
     if rows.is_empty() {
         return Err(GetCertificatesError::NoneCompleted);
     }
+    if rows.len() > MAX_CERTIFICATES_PER_EXPORT {
+        return Err(GetCertificatesError::TooMany);
+    }
     let attestations: Vec<Attestation> = rows.into_iter().map(attestation).collect();
-    Ok(render(&attestations))
+    // Font subsetting and layout are CPU work: they run on the blocking pool, never on an async
+    // worker, which keeps serving the other requests meanwhile.
+    web::block(move || render(&attestations))
+        .await
+        .map_err(log_error(
+            "trigger_get_certificates",
+            GetCertificatesError::RenderError,
+        ))
 }
 
 #[utoipa::path(
@@ -90,7 +119,8 @@ async fn trigger_get_certificates(
                    date. Each page is the one of \
                    `GET /api/v1/formations/{formation_id}/certificate/`. It is served as a \
                    download named `attestations-<year>.pdf`; `404` when the caller completed no \
-                   formation that year.",
+                   formation that year, `413` when they completed more than 200 (download them \
+                   one by one with the route above).",
     responses(
         (
             status = 200,
@@ -123,6 +153,13 @@ async fn trigger_get_certificates(
             example = json!("You completed no formation during this year.")
         ),
         (
+            status = 413,
+            description = "The caller completed more than 200 formations during the year: one export holds at most 200 attestations. Download them one by one with `GET /api/v1/formations/{formation_id}/certificate/`.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("More than 200 formations completed this year: download their attestations one by one.")
+        ),
+        (
             status = 429,
             description = "The caller exceeded their request quota (per user, `RATE_LIMIT_PER_SECOND` / `RATE_LIMIT_BURST`). `Retry-After` gives the seconds to wait.",
             body = String,
@@ -131,7 +168,7 @@ async fn trigger_get_certificates(
         ),
         (
             status = 500,
-            description = "Database error.",
+            description = "Database error, or the PDF could not be generated.",
             body = String,
             content_type = "text/plain",
             example = json!("An error occurred while accessing the database.")
