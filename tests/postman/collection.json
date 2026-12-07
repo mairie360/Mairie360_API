@@ -39898,6 +39898,55 @@
               }
             },
             {
+              "name": "MAIR-1309 Creating a role named service is rejected",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "});",
+                      "pm.test(\"The name is reserved\", function () {",
+                      "    pm.expect(pm.response.text()).to.eql('Invalid `name`: this name is reserved');",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/admin/roles/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "admin",
+                    "roles",
+                    ""
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \" Service \",\n  \"description\": \"x\"\n}"
+                }
+              }
+            },
+            {
               "name": "A non-administrator cannot create a role",
               "event": [
                 {
@@ -40122,6 +40171,99 @@
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"name\": \" \"\n}"
+                }
+              }
+            },
+            {
+              "name": "MAIR-1309 Renaming a role to service is rejected",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "});",
+                      "pm.test(\"The name is reserved\", function () {",
+                      "    pm.expect(pm.response.text()).to.eql('Invalid `name`: this name is reserved');",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/admin/roles/{{role_id}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "admin",
+                    "roles",
+                    "{{role_id}}"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"SERVICE\"\n}"
+                }
+              }
+            },
+            {
+              "name": "MAIR-1309 No role is named service",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"No role took the reserved name\", function () {",
+                      "    const names = pm.response.json().roles.map((r) => r.name.trim().toLowerCase());",
+                      "    pm.expect(names).to.not.include('service');",
+                      "    const role = pm.response.json().roles.find((r) => r.id === Number(pm.environment.get('role_id')));",
+                      "    pm.expect(role).to.exist;",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/admin/roles/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "admin",
+                    "roles",
+                    ""
+                  ]
                 }
               }
             },
