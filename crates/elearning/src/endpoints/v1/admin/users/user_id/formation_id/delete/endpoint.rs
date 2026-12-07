@@ -1,6 +1,6 @@
 use actix_web::http::StatusCode;
 use actix_web::{delete, web, HttpResponse, Responder, ResponseError};
-use mairie360_api_lib::security::AuthenticatedUser;
+use mairie360_api_lib::security::AdminUser;
 use mairie360_api_lib::state::AppState;
 
 use crate::database::admin::users::purge_user_formation_progress::view::PurgeUserFormationProgressQueryView;
@@ -112,7 +112,7 @@ async fn trigger_unsub_formation(
         ),
         (
             status = 403,
-            description = "The caller is authenticated but is not an admin (checked by `AdminMiddleware` before the handler runs).",
+            description = "The caller is authenticated but is not an admin (checked by `AdminMiddleware`, and by the `AdminUser` extractor of the handler).",
             body = String,
             content_type = "text/plain",
             example = json!("Forbidden: User is not an admin.")
@@ -143,7 +143,7 @@ async fn trigger_unsub_formation(
 #[delete("/")]
 pub async fn unsub_formation(
     state: web::Data<AppState>,
-    _: AuthenticatedUser,
+    _: AdminUser,
     params: web::Path<AdminUserFormationIdParams>,
 ) -> Result<impl Responder, UnsubFormationError> {
     trigger_unsub_formation(state, params.formation_id, params.user_id).await?;

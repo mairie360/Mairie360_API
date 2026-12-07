@@ -1,6 +1,6 @@
 use actix_web::http::StatusCode;
 use actix_web::{delete, web, HttpResponse, Responder, ResponseError};
-use mairie360_api_lib::security::AuthenticatedUser;
+use mairie360_api_lib::security::AdminUser;
 use mairie360_api_lib::state::AppState;
 
 use crate::database::admin::formations::delete_course::view::DeleteCourseQueryView;
@@ -85,7 +85,7 @@ async fn trigger_delete_formation(
         ),
         (
             status = 403,
-            description = "The caller is authenticated but is not an admin (checked by `AdminMiddleware` before the handler runs).",
+            description = "The caller is authenticated but is not an admin (checked by `AdminMiddleware`, and by the `AdminUser` extractor of the handler).",
             body = String,
             content_type = "text/plain",
             example = json!("Forbidden: User is not an admin.")
@@ -120,7 +120,7 @@ async fn trigger_delete_formation(
 #[delete("/")]
 pub async fn delete_formation(
     state: web::Data<AppState>,
-    _: AuthenticatedUser,
+    _: AdminUser,
     params: web::Path<AdminFormationWriteParams>,
 ) -> Result<impl Responder, DeleteFormationError> {
     trigger_delete_formation(state, params.formation_id()).await?;

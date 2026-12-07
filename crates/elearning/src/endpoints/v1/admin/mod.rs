@@ -59,7 +59,11 @@ impl AdminUserDetailsQuery {
 
 /// Mounts `/admin`. Every route below it is restricted to admins by
 /// `AdminMiddleware` (the lib's `is_admin()` check): a valid JWT of a non-admin
-/// answers `403 Forbidden: User is not an admin.` before reaching a handler.
+/// answers `403 Forbidden: User is not an admin.` before reaching a handler. The
+/// middleware only checks paths matching `/api/v<n>/admin`, so every handler also
+/// takes the lib's `AdminUser` extractor, which answers the same `403` whenever the
+/// middleware did not grant the request: mounted under any other prefix, the routes
+/// stay closed.
 /// The administration routes of the module: `/admin/elearning/...`, behind `AdminMiddleware`.
 /// `states` are the module's own state and storage (see [`crate::endpoints::mount`]); the
 /// middleware changes the type of the scope, so they are bound here.

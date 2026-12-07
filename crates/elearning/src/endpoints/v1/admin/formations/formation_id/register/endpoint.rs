@@ -1,6 +1,6 @@
 use actix_web::http::StatusCode;
 use actix_web::{post, web, HttpResponse, Responder, ResponseError};
-use mairie360_api_lib::security::AuthenticatedUser;
+use mairie360_api_lib::security::AdminUser;
 use mairie360_api_lib::state::AppState;
 
 use mairie360_api_lib::database::error::DbError;
@@ -132,7 +132,7 @@ async fn trigger_register_user_to_formation(
         ),
         (
             status = 403,
-            description = "The caller is authenticated but is not an admin (checked by `AdminMiddleware` before the handler runs).",
+            description = "The caller is authenticated but is not an admin (checked by `AdminMiddleware`, and by the `AdminUser` extractor of the handler).",
             body = String,
             content_type = "text/plain",
             example = json!("Forbidden: User is not an admin.")
@@ -165,7 +165,7 @@ async fn trigger_register_user_to_formation(
 #[post("/")]
 pub async fn register_user_to_formation(
     state: web::Data<AppState>,
-    auth_user: AuthenticatedUser,
+    auth_user: AdminUser,
     request_view: ValidatedJson<RegisterUserView>,
     params: web::Path<AdminFormationIdParams>,
 ) -> Result<impl Responder, RegisterUserToFormationError> {
