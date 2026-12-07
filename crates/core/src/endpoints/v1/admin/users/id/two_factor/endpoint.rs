@@ -1,3 +1,4 @@
+use crate::database::admin::protection::HoldsAdminRoleQueryView;
 use crate::database::second_factor::{
     AccountEmail, DeleteBackupCodesQueryView, DeleteTotpQueryView, GetAccountEmailQueryView,
 };
@@ -14,6 +15,8 @@ use mairie360_api_lib::state::AppState;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ResetTwoFactorError {
     UnknownUser,
+    /// The target holds the Admin role: no administrator resets another one.
+    AdminTarget,
     DatabaseError,
     /// Reset and revocations are committed, but the revocation list of Redis could not be
     /// updated: repeating the request publishes them again.
@@ -24,6 +27,9 @@ impl std::fmt::Display for ResetTwoFactorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnknownUser => write!(f, "Unknown user"),
+            Self::AdminTarget => f.write_str(
+                crate::endpoints::v1::admin::users::id::password::endpoint::ADMIN_TARGET_MESSAGE,
+            ),
             Self::DatabaseError => write!(f, "Database error occurred"),
             Self::RevocationNotPublished => write!(
                 f,
@@ -38,6 +44,7 @@ impl ResponseError for ResetTwoFactorError {
     fn status_code(&self) -> StatusCode {
         match self {
             Self::UnknownUser => StatusCode::NOT_FOUND,
+            Self::AdminTarget => StatusCode::FORBIDDEN,
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
             Self::RevocationNotPublished => StatusCode::SERVICE_UNAVAILABLE,
         }
@@ -61,7 +68,8 @@ fn database_error(e: &ApiLibError) -> ResetTwoFactorError {
                    and **closes every session of that user** (here and in every API). Their next \
                    login asks for the password only, until they enrol again (or must, when the \
                    instance made the second factor mandatory). Idempotent: a user without a second \
-                   factor answers `204` too. Reserved to administrators; each call is logged with \
+                   factor answers `204` too. Reserved to administrators, and never on the account of an \
+                   administrator (`403`, whatever the state of that account); each call is logged with \
                    the administrator and the user.",
     params(
         ("userId" = u64, Path, description = "Id of the user.", example = 42)
@@ -84,10 +92,10 @@ fn database_error(e: &ApiLibError) -> ResetTwoFactorError {
         ),
         (
             status = 403,
-            description = "The user is authenticated but is not an administrator.",
+            description = "The user is authenticated but is not an administrator (`Forbidden: User is not an admin.`), or the target account holds the Admin role (`The account of an administrator cannot be reset by an administrator.`).",
             body = String,
             content_type = "text/plain",
-            example = json!("Forbidden: User is not an admin.")
+            example = json!("The account of an administrator cannot be reset by an administrator.")
         ),
         (
             status = 404,
@@ -133,6 +141,15 @@ pub async fn admin_reset_user_two_factor(
         Err(e) => return Err(database_error(&e)),
     }
     let mut tx = db.begin().await.map_err(|e| database_error(&e))?;
+    // Checked inside the transaction of the reset, on the role and not on `is_admin()`: a
+    // suspended administrator stays protected.
+    if tx
+        .fetch_scalar::<bool, _>(&HoldsAdminRoleQueryView::new(user_id))
+        .await
+        .map_err(|e| database_error(&e))?
+    {
+        return Err(ResetTwoFactorError::AdminTarget);
+    }
     tx.execute(&DeleteBackupCodesQueryView::new(user_id))
         .await
         .map_err(|e| database_error(&e))?;
