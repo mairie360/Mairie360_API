@@ -61,7 +61,7 @@ pub struct GetProjectsQuery {
     #[param(minimum = 0, default = 0, example = 0)]
     offset: Option<u32>,
     /// Keeps the projects whose name or description contains this text, case-insensitive (at most
-    /// 255 characters, no control character).
+    /// 255 characters, no control character). `%`, `_` and `\` are plain characters, not wildcards.
     #[param(example = "market")]
     search: Option<String>,
     /// Keeps the projects with one of these statuses: a comma-separated list of `Todo`, `Active`,
