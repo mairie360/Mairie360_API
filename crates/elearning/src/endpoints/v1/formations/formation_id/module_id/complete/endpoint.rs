@@ -8,11 +8,15 @@ use mairie360_api_lib::state::AppState;
 use crate::database::formations::complete_module::view::{
     CompleteModuleQueryView, CompleteModuleRow,
 };
+use crate::database::formations::uncomplete_module::view::{
+    UncompleteModuleQueryView, UncompleteModuleRow,
+};
 use crate::endpoints::v1::formations::formation_id::module_id::ModuleIdParams;
 use crate::error::log_error;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CompleteModuleError {
+    BadRequest(String),
     Forbidden,
     NotFound,
     PreviousModulesPending,
@@ -22,6 +26,7 @@ pub enum CompleteModuleError {
 impl std::fmt::Display for CompleteModuleError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            CompleteModuleError::BadRequest(msg) => write!(f, "{msg}"),
             CompleteModuleError::Forbidden => {
                 write!(f, "You are not enrolled in this formation.")
             }
@@ -41,6 +46,7 @@ impl std::fmt::Display for CompleteModuleError {
 impl ResponseError for CompleteModuleError {
     fn status_code(&self) -> StatusCode {
         match self {
+            CompleteModuleError::BadRequest(_) => StatusCode::BAD_REQUEST,
             CompleteModuleError::Forbidden => StatusCode::FORBIDDEN,
             CompleteModuleError::NotFound => StatusCode::NOT_FOUND,
             CompleteModuleError::PreviousModulesPending => StatusCode::CONFLICT,
@@ -51,6 +57,56 @@ impl ResponseError for CompleteModuleError {
     fn error_response(&self) -> HttpResponse {
         HttpResponse::build(self.status_code()).body(self.to_string())
     }
+}
+
+/// Optional body of the route: `{ "completed": false }` un-completes the module. An empty body (the
+/// form every caller used before) or `{ "completed": true }` completes it.
+#[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompleteModuleBody {
+    /// `true` (default) marks the module as completed, `false` marks it as not completed.
+    #[schema(example = false)]
+    completed: bool,
+}
+
+/// Reads the optional body: empty means "complete".
+fn wanted_state(body: &[u8]) -> Result<bool, CompleteModuleError> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(true);
+    }
+    serde_json::from_slice::<CompleteModuleBody>(body)
+        .map(|body| body.completed)
+        .map_err(|_| {
+            CompleteModuleError::BadRequest(
+                "Invalid body: expected { \"completed\": true | false } or no body.".to_string(),
+            )
+        })
+}
+
+async fn trigger_uncomplete_module(
+    state: web::Data<AppState>,
+    user_id: u64,
+    formation_id: u64,
+    module_id: u64,
+) -> Result<(), CompleteModuleError> {
+    let view = UncompleteModuleQueryView::new(user_id, formation_id, module_id);
+    let outcome: UncompleteModuleRow =
+        state
+            .get_smart_db()
+            .fetch_one(&view)
+            .await
+            .map_err(log_error(
+                "trigger_uncomplete_module",
+                CompleteModuleError::DatabaseError,
+            ))?;
+    // Same precedence as the completion: not enrolled first, then the module of another formation.
+    if !outcome.enrolled() {
+        return Err(CompleteModuleError::Forbidden);
+    }
+    if !outcome.module_in_formation() {
+        return Err(CompleteModuleError::NotFound);
+    }
+    Ok(())
 }
 
 async fn trigger_complete_module(
@@ -98,7 +154,7 @@ async fn trigger_complete_module(
     ),
     patch,
     path = "",
-    summary = "Mark a module as completed",
+    summary = "Mark a module as completed, or as not completed",
     description = "Records the completion of a module for the user carried by the JWT. It is \
                    the only write operation an agent can perform on their own progress.\n\n\
                    Only available to a caller enrolled in the formation (`403` otherwise, admins \
@@ -110,19 +166,30 @@ async fn trigger_complete_module(
                    nothing.\n\n\
                    The status of the formation is recomputed automatically in the database: it \
                    switches to `InProgress` on the first completed module, then to `Completed` \
-                   once all its modules are done. There is no inverse operation to \
-                   \"un-complete\" a module.\n\n\
+                   once all its modules are done.\n\n\
+                   With the body `{ \"completed\": false }` the module is marked as **not** \
+                   completed instead (the learner ticked it by mistake): only this module \
+                   changes, the modules after it keep their state, and a completed formation \
+                   goes back to `InProgress` (its completion date is cleared, so its certificate \
+                   is no longer available until it is completed again). The same `403` / `404` \
+                   apply; there is no order check.\n\n\
                    Idempotent: an already completed module also answers `200`, even if a \
-                   previous module is not completed. The response has \
-                   an empty body.",
+                   previous module is not completed, and so does un-completing a module that is \
+                   not completed. The response has an empty body.",
+    request_body(
+        content = Option<CompleteModuleBody>,
+        description = "Optional. No body, or `{ \"completed\": true }`, completes the module; `{ \"completed\": false }` un-completes it.",
+        content_type = "application/json",
+        example = json!({ "completed": false })
+    ),
     responses(
         (
             status = 200,
-            description = "Module marked as completed, or already completed. Empty body.",
+            description = "Module marked as completed (or as not completed with `completed: false`), or already in that state. Empty body.",
         ),
         (
             status = 400,
-            description = "A path segment is not an integer.",
+            description = "A path segment is not an integer, or the body is not `{ \"completed\": true | false }`.",
             body = String,
             content_type = "text/plain",
             example = json!("Path deserialize error: can not parse `abc` to a u64")
@@ -180,7 +247,13 @@ pub async fn complete_module(
     state: web::Data<AppState>,
     auth_user: AuthenticatedUser,
     params: web::Path<ModuleIdParams>,
+    body: web::Bytes,
 ) -> Result<impl Responder, CompleteModuleError> {
-    trigger_complete_module(state, auth_user.id, params.formation_id, params.module_id).await?;
+    if wanted_state(&body)? {
+        trigger_complete_module(state, auth_user.id, params.formation_id, params.module_id).await?;
+    } else {
+        trigger_uncomplete_module(state, auth_user.id, params.formation_id, params.module_id)
+            .await?;
+    }
     Ok(HttpResponse::Ok())
 }
