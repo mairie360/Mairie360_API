@@ -137,9 +137,9 @@ echo "==> [2/5] Back-dating the rows of the run past their retention, then the p
 # journey wrote elsewhere are checked as they are. The journey may write no sessions row, so a
 # probe session is written first: the purge must remove it once back-dated, otherwise the
 # back-dating touched nothing and the retention check would pass on an empty table. The probe also
-# writes a LOGIN connection log (trigger_log_login): connection logs are kept by the purge today
-# (COLD_STORAGE, reported by the retention check until MAIR-289), so the run checks that this log
-# was back-dated past its one-year retention, which the retention check then reports.
+# writes a LOGIN connection log (trigger_log_login), back-dated past its one-year
+# retention: the purge deletes it when the `connection_logs` policy is DELETE, and keeps it
+# (reported by the retention check) under COLD_STORAGE, the strategy of the Database releases before.
 # ON_ERROR_STOP: a failed statement stops psql, and the run with it (the checks would read a
 # database that was never purged).
 psql_stack <<'SQL' || { echo "The back-dating or the purge failed."; exit 1; }
@@ -151,12 +151,18 @@ UPDATE connection_logs SET timestamp = timestamp - interval '13 months'
  WHERE timestamp > now() - interval '1 day';
 SELECT * FROM fn_apply_retention_policies();
 DO $$
+DECLARE
+    v_kept BOOLEAN := EXISTS (SELECT 1 FROM connection_logs WHERE device_info = 'gdpr simulation'
+                              AND timestamp < now() - interval '1 year');
 BEGIN
     IF EXISTS (SELECT 1 FROM sessions WHERE token_hash = 'gdpr-simulation-retention-probe') THEN
         RAISE EXCEPTION 'the purge kept the back-dated probe session';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM connection_logs WHERE device_info = 'gdpr simulation'
-                    AND timestamp < now() - interval '1 year') THEN
+    IF (SELECT strategy::TEXT FROM retention_policies WHERE table_name = 'connection_logs') = 'DELETE' THEN
+        IF v_kept THEN
+            RAISE EXCEPTION 'the purge kept the back-dated connection log';
+        END IF;
+    ELSIF NOT v_kept THEN
         RAISE EXCEPTION 'no connection log was back-dated past its retention';
     END IF;
 END
