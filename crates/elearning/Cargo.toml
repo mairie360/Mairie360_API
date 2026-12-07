@@ -13,12 +13,11 @@ actix-web = "4"
 async-trait = "0.1.89"
 chrono = { version = "0.4", features = ["serde"] }
 futures-util = "0.3"
-# Signed headers of the presigned upload URLs (the version rust-s3 uses).
-http = "1"
 # Object keys of the uploads.
 uuid = { version = "1", features = ["v4"] }
 mairie360_api_lib = { version = "7.0.0", features = ["otel", "tracing-actix"] }
-rust-s3 = { version = "0.38.0", default-features = false, features = ["tokio-rustls-tls"] }
+# The S3 bucket of the course files, shared with the attachments of the messages.
+object_storage = { path = "../storage" }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"
 serde_path_to_error = "0.1"

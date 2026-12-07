@@ -94,6 +94,7 @@ the body says when to retry. |
     tags(
         (name = "Chats", description = "Chats: list, creation, reading the messages, read acknowledgement and deletion."),
         (name = "Messages", description = "Messages of a chat: posting, editing and deletion."),
+        (name = "Attachments", description = "Files of the messages of a chat: signing an upload and downloading."),
         (name = "Users", description = "Members of a chat: listing, adding and removing."),
         (name = "Stream", description = "Real-time notification channel: the WebSocket."),
         (name = "Service", description = "Unauthenticated liveness and readiness probes, used by Docker and Kubernetes.")

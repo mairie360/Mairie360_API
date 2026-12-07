@@ -1,0 +1,14 @@
+# The object storage of the Mairie 360 API: presigned URLs of the private S3 bucket that holds the
+# course files of the e-learning module and the attachments of the messages.
+[package]
+name = "object_storage"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+async-trait = "0.1.89"
+# Signed headers of the presigned upload URLs (the version rust-s3 uses).
+http = "1"
+mairie360_api_lib = { version = "7.0.0", features = ["otel", "tracing-actix"] }
+rust-s3 = { version = "0.38.0", default-features = false, features = ["tokio-rustls-tls"] }

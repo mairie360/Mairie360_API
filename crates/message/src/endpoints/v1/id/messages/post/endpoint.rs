@@ -9,6 +9,9 @@ use crate::endpoints::v1::id::access::{
 };
 
 use crate::database::chats::add_message_to_chat::view::PostMessageInChatQueryView;
+use crate::database::chats::attachments::view::{
+    AttachToMessageQueryView, PendingAttachment, PendingAttachmentQueryView,
+};
 use crate::database::chats::get_chat::view::{GetMessageQueryView, Message};
 use crate::database::chats::reveal_direct_chat::view::RevealDirectChatQueryView;
 use crate::database::ids::bigint_from_sql;
@@ -21,6 +24,7 @@ use crate::endpoints::v1::id::messages::tags::{
 use crate::endpoints::v1::id::ChatPathParams;
 use crate::endpoints::validation::ValidatedJson;
 use crate::realtime::state::ChatEvent;
+use object_storage::FileStorage;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PosteMessageError {
@@ -30,7 +34,20 @@ pub enum PosteMessageError {
     NotAMember,
     /// A mention or link the author may not make (MAIR-1155): the body of the `400`.
     RefusedTag(&'static str),
+    /// A file of `attachment_ids` the message may not carry: the body of the `400`.
+    RefusedAttachment(&'static str),
+    /// `attachment_ids` while the API runs without file storage.
+    NoStorage,
+    /// The file storage could not be read.
+    StorageError,
 }
+
+/// Body of the `400` answered for an attachment id the author may not use.
+pub const NOT_A_PENDING_ATTACHMENT_MESSAGE: &str =
+    "`attachment_ids` names a file that is not a pending upload of yours in this chat.";
+/// Body of the `400` answered when a file was not (fully) sent to the storage.
+pub const FILE_NOT_RECEIVED_MESSAGE: &str =
+    "A file of `attachment_ids` was not received by the storage: send it again.";
 
 impl std::fmt::Display for PosteMessageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -43,7 +60,14 @@ impl std::fmt::Display for PosteMessageError {
                 write!(f, "`citation` is not a message of this chat.")
             }
             PosteMessageError::NotAMember => f.write_str(NOT_A_MEMBER_MESSAGE),
-            PosteMessageError::RefusedTag(message) => f.write_str(message),
+            PosteMessageError::RefusedTag(message)
+            | PosteMessageError::RefusedAttachment(message) => f.write_str(message),
+            PosteMessageError::NoStorage => {
+                f.write_str(crate::endpoints::v1::id::attachments::endpoint::NO_STORAGE_MESSAGE)
+            }
+            PosteMessageError::StorageError => {
+                write!(f, "An error occurred while accessing the file storage.")
+            }
         }
     }
 }
@@ -53,9 +77,11 @@ impl ResponseError for PosteMessageError {
         match self {
             PosteMessageError::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
             PosteMessageError::UnknownChat => StatusCode::NOT_FOUND,
-            PosteMessageError::UnknownCitation | PosteMessageError::RefusedTag(_) => {
-                StatusCode::BAD_REQUEST
-            }
+            PosteMessageError::UnknownCitation
+            | PosteMessageError::RefusedTag(_)
+            | PosteMessageError::RefusedAttachment(_) => StatusCode::BAD_REQUEST,
+            PosteMessageError::NoStorage => StatusCode::SERVICE_UNAVAILABLE,
+            PosteMessageError::StorageError => StatusCode::BAD_GATEWAY,
             PosteMessageError::NotAMember => StatusCode::FORBIDDEN,
         }
     }
@@ -71,8 +97,56 @@ struct Posted {
     mentioned: Vec<u64>,
 }
 
+/// Names the pending attachments `ids` by message `message_id`: each must be a pending upload of
+/// `user_id` for chat `chat_id` (locked until the commit, so two messages cannot take the same
+/// file) whose object is in the storage with the size that was signed.
+async fn attach_files(
+    tx: &mut SmartTransaction,
+    storage: Option<&dyn FileStorage>,
+    chat_id: u64,
+    user_id: u64,
+    message_id: u64,
+    ids: &[u64],
+) -> Result<(), PosteMessageError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let storage = storage.ok_or(PosteMessageError::NoStorage)?;
+    for &id in ids {
+        let pending: PendingAttachment = tx
+            .fetch_one(&PendingAttachmentQueryView::locking(id, chat_id, user_id))
+            .await
+            .map_err(|e| match classify("pending attachment", e) {
+                DbFailure::NotFound => {
+                    PosteMessageError::RefusedAttachment(NOT_A_PENDING_ATTACHMENT_MESSAGE)
+                }
+                _ => PosteMessageError::DatabaseError,
+            })?;
+        let stored = storage
+            .object_size(&pending.object_key)
+            .await
+            .map_err(|error| {
+                tracing::error!(context = "attach_files", "{error}");
+                PosteMessageError::StorageError
+            })?;
+        if stored != u64::try_from(pending.size_bytes).ok() {
+            return Err(PosteMessageError::RefusedAttachment(
+                FILE_NOT_RECEIVED_MESSAGE,
+            ));
+        }
+        tx.execute(&AttachToMessageQueryView::new(id, message_id))
+            .await
+            .map_err(|e| {
+                unexpected("attach file", e);
+                PosteMessageError::DatabaseError
+            })?;
+    }
+    Ok(())
+}
+
 async fn trigger_post_message(
     tx: &mut SmartTransaction,
+    storage: Option<&dyn FileStorage>,
     user_id: u64,
     view: PostMessageView,
     chat_id: u64,
@@ -90,25 +164,33 @@ async fn trigger_post_message(
                 PosteMessageError::DatabaseError
             })?;
     }
-    let view =
+    let insert =
         PostMessageInChatQueryView::replying_to(chat_id, user_id, view.content(), view.citation())
             .mentioning_everyone(tags.mentions_everyone.unwrap_or(false));
-    let result =
-        tx.fetch_scalar::<i64, _>(&view)
-            .await
-            .map_err(|e| match classify("post message", e) {
-                // fk_messages_reply_to: the quoted message is unknown or in another chat.
-                DbFailure::ForeignKey(message) if message.contains("reply_to") => {
-                    PosteMessageError::UnknownCitation
-                }
-                DbFailure::ForeignKey(_) => PosteMessageError::UnknownChat,
-                // The quoted message is deleted (tombstone): nothing was inserted.
-                DbFailure::NotFound => PosteMessageError::UnknownCitation,
-                _ => PosteMessageError::DatabaseError,
-            })?;
+    let result = tx.fetch_scalar::<i64, _>(&insert).await.map_err(|e| {
+        match classify("post message", e) {
+            // fk_messages_reply_to: the quoted message is unknown or in another chat.
+            DbFailure::ForeignKey(message) if message.contains("reply_to") => {
+                PosteMessageError::UnknownCitation
+            }
+            DbFailure::ForeignKey(_) => PosteMessageError::UnknownChat,
+            // The quoted message is deleted (tombstone): nothing was inserted.
+            DbFailure::NotFound => PosteMessageError::UnknownCitation,
+            _ => PosteMessageError::DatabaseError,
+        }
+    })?;
 
     let message_id = bigint_from_sql(result);
     write_tags(tx, message_id, &tags).await?;
+    attach_files(
+        tx,
+        storage,
+        chat_id,
+        user_id,
+        message_id,
+        view.attachment_ids(),
+    )
+    .await?;
     let mentioned = if tags.has_lists() || tags.mentions_everyone == Some(true) {
         mention_recipients(tx, message_id).await?
     } else {
@@ -149,6 +231,11 @@ async fn trigger_post_message(
                    author may read). They are read back on the message by `GET /api/v1/chats/{chat_id}/`. Every member \
                    mentioned (by id, by `@everyone` or through a group) but the author also gets a `MENTIONED` \
                    signal. A tag the author may not make answers `400` and posts nothing.\n\n \
+                   **Files** (optional): `attachment_ids` names up to 10 attachments the author signed for \
+                   this chat (`POST /api/v1/chats/{chat_id}/attachments/`) and sent to the storage. Each must \
+                   be a pending upload of the author in this chat whose file was received with the signed \
+                   size (`400` otherwise, nothing posted); it is then read back in `attachments`. A message \
+                   that carries files may have an empty `content`.\n\n \
                    In a **direct** chat, a participant who hid it sees it again (in `GET /api/v1/chats/`, with this \
                    message unread, and on their WebSocket): a direct chat is only hidden until its next message.\n\n \
                    Only the members of the chat may post. An administrator who is not a member gets `403` \
@@ -177,13 +264,14 @@ async fn trigger_post_message(
                     "mentions_everyone": false,
                     "group_mentions": [],
                     "links": [],
-                    "reactions": []
+                    "reactions": [],
+                    "attachments": [{ "id": 31, "file_name": "Compte rendu.pdf", "content_type": "application/pdf", "size_bytes": 245760 }]
                 }
             })
         ),
         (
             status = 400,
-            description = "Malformed JSON body, `chat_id` not an integer, `content` breaking its rules (not blank, at most 5000 characters, no control character other than line breaks and tabs), `citation` above 9223372036854775807, `citation` not a message of this chat or a deleted one (`` `citation` is not a message of this chat.``), `mentions` / `group_mentions` / `links` holding more than 50 entries, a duplicate or an id outside 1..=2147483647, a mention of a user who is not a member of the chat, a group no member belongs to, or a link to an object that does not exist or that the author may not read.",
+            description = "Malformed JSON body, `chat_id` not an integer, `content` breaking its rules (not blank, at most 5000 characters, no control character other than line breaks and tabs), `citation` above 9223372036854775807, `citation` not a message of this chat or a deleted one (`` `citation` is not a message of this chat.``), `mentions` / `group_mentions` / `links` holding more than 50 entries, a duplicate or an id outside 1..=2147483647, a mention of a user who is not a member of the chat, a group no member belongs to, a link to an object that does not exist or that the author may not read, `attachment_ids` holding more than 10 ids or a duplicate, or naming a file that is not a pending upload of the author in this chat or that the storage did not receive.",
             body = String,
             content_type = "text/plain",
             example = json!("Invalid `content`: must be at most 5000 characters")
@@ -216,6 +304,20 @@ async fn trigger_post_message(
             content_type = "text/plain",
             example = json!("An error occurred while accessing the database.")
         ),
+        (
+            status = 502,
+            description = "`attachment_ids` given and the file storage could not be read.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("An error occurred while accessing the file storage.")
+        ),
+        (
+            status = 503,
+            description = "`attachment_ids` given while the API runs without file storage.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("Attachments are not available: no file storage is configured.")
+        ),
     ),
     request_body(
         content = PostMessageView,
@@ -231,6 +333,7 @@ async fn trigger_post_message(
 pub async fn post_message(
     state: web::Data<AppState>,
     sse_state: web::Data<crate::realtime::state::AppState>,
+    storage: Option<web::Data<dyn FileStorage>>,
     auth_user: AuthenticatedUser,
     view: ValidatedJson<PostMessageView>,
     params: web::Path<ChatPathParams>,
@@ -240,7 +343,15 @@ pub async fn post_message(
     let mut tx = begin(&state).await?;
     let role = require_chat_access_in(&mut tx, chat_id, auth_user.id).await?;
     role.require_member()?;
-    let posted = trigger_post_message(&mut tx, auth_user.id, view, chat_id, role.is_direct).await?;
+    let posted = trigger_post_message(
+        &mut tx,
+        storage.as_ref().map(|storage| storage.get_ref()),
+        auth_user.id,
+        view,
+        chat_id,
+        role.is_direct,
+    )
+    .await?;
     commit(tx).await?;
     // Only once committed: the members read the new message as soon as they get the signal.
     let message_id = posted.result.id();

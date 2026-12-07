@@ -16,6 +16,10 @@ chrono = { version = "0.4", features = ["serde"] }
 dashmap = "6.2.1"
 futures-util = "0.3"
 mairie360_api_lib = { version = "7.0.0", features = ["otel", "tracing-actix"] }
+# The bucket of the attachments (`messages/` prefix), shared with the course files.
+object_storage = { path = "../storage" }
+# Object keys of the attachments.
+uuid = { version = "1", features = ["v4"] }
 redis = { version = "1.6", default-features = false, features = ["tokio-comp"] }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"

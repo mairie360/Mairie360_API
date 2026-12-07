@@ -24,6 +24,7 @@ COPY crates/core/Cargo.toml crates/core/Cargo.toml
 COPY crates/elearning/Cargo.toml crates/elearning/Cargo.toml
 COPY crates/message/Cargo.toml crates/message/Cargo.toml
 COPY crates/project/Cargo.toml crates/project/Cargo.toml
+COPY crates/storage/Cargo.toml crates/storage/Cargo.toml
 RUN mkdir src && echo "fn main() {}" > src/main.rs && touch src/lib.rs \
     && for crate in crates/*; do mkdir "$crate/src" && touch "$crate/src/lib.rs"; done \
     && cargo build --release --locked \
