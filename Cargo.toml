@@ -49,3 +49,8 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
+
+# TEMPORARY, remove before merge: the lib branch of MAIR-1292 (shared `publish_revoked_sessions`
+# with retries, bounded cached session state), until its release.
+[patch.crates-io]
+mairie360_api_lib = { git = "https://github.com/mairie360/API_lib", branch = "mair-1292-revocation-retries" }
