@@ -1,6 +1,7 @@
 pub mod doc;
 pub mod formations;
 pub mod stats;
+pub mod uploads;
 pub mod users;
 
 use mairie360_api_lib::security::AdminMiddleware;
@@ -76,6 +77,7 @@ pub fn configure(cfg: &mut actix_web::web::ServiceConfig, states: Option<&crate:
             .wrap(AdminMiddleware)
             .configure(formations::config)
             .configure(stats::config)
+            .configure(uploads::config)
             .configure(users::config),
     );
 }

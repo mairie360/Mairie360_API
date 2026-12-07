@@ -6,12 +6,15 @@
 //! short-lived presigned `GET` URL with `response-content-disposition = inline`
 //! so the browser renders the PDF/video in place instead of downloading it.
 //!
-//! Only the read path is implemented today. Upload/delete (`put_object` /
-//! `delete_object`) would be added to [`FileStorage`] here.
+//! Uploads never go through the API: an administrator asks for a presigned `PUT`
+//! URL bound to the content type and the size of the file, the browser sends the
+//! file straight to the bucket, then the API checks that the object exists (and
+//! reads its size) before it records the key.
 
 use std::collections::HashMap;
 
 use s3::creds::Credentials;
+use s3::error::S3Error;
 use s3::{Bucket, Region};
 
 use mairie360_api_lib::env_manager::{get_critical_env_var, get_env_var};
@@ -32,6 +35,33 @@ pub trait FileStorage: Send + Sync {
         key: &str,
         content_type: &str,
     ) -> Result<String, StorageError>;
+
+    /// Returns a URL the browser `PUT`s the object at `key` to. The URL is only valid
+    /// with the given `Content-Type` and `Content-Length` headers, which are signed.
+    async fn presigned_upload_url(
+        &self,
+        key: &str,
+        content_type: &str,
+        size_bytes: u64,
+    ) -> Result<String, StorageError> {
+        let _ = (key, content_type, size_bytes);
+        Err(StorageError::Config(
+            "uploads are not supported".to_string(),
+        ))
+    }
+
+    /// The size in bytes of the object at `key`, `None` when there is no such object.
+    async fn object_size(&self, key: &str) -> Result<Option<u64>, StorageError> {
+        let _ = key;
+        Err(StorageError::Config(
+            "uploads are not supported".to_string(),
+        ))
+    }
+
+    /// Lifetime, in seconds, of the URLs this storage signs.
+    fn presign_ttl_secs(&self) -> u32 {
+        DEFAULT_PRESIGN_TTL_SECS
+    }
 }
 
 /// Maps the `attachment_type` enum text stored in Postgres to a MIME type.
@@ -49,6 +79,8 @@ pub enum StorageError {
     Config(String),
     /// Signing the URL failed.
     Presign(String),
+    /// The bucket could not be read (network, credentials, ...).
+    Unavailable(String),
 }
 
 impl std::fmt::Display for StorageError {
@@ -56,6 +88,7 @@ impl std::fmt::Display for StorageError {
         match self {
             StorageError::Config(msg) => write!(f, "file storage misconfigured: {msg}"),
             StorageError::Presign(msg) => write!(f, "could not presign object URL: {msg}"),
+            StorageError::Unavailable(msg) => write!(f, "file storage unavailable: {msg}"),
         }
     }
 }
@@ -131,5 +164,42 @@ impl FileStorage for S3FileStorage {
             .presign_get(key, self.ttl_secs, Some(queries))
             .await
             .map_err(|e| StorageError::Presign(e.to_string()))
+    }
+
+    async fn presigned_upload_url(
+        &self,
+        key: &str,
+        content_type: &str,
+        size_bytes: u64,
+    ) -> Result<String, StorageError> {
+        let mut headers = http::HeaderMap::new();
+        let content_type = http::HeaderValue::from_str(content_type)
+            .map_err(|e| StorageError::Presign(e.to_string()))?;
+        headers.insert(http::header::CONTENT_TYPE, content_type);
+        headers.insert(
+            http::header::CONTENT_LENGTH,
+            http::HeaderValue::from(size_bytes),
+        );
+        self.bucket
+            .presign_put(key, self.ttl_secs, Some(headers), None)
+            .await
+            .map_err(|e| StorageError::Presign(e.to_string()))
+    }
+
+    async fn object_size(&self, key: &str) -> Result<Option<u64>, StorageError> {
+        match self.bucket.head_object(key).await {
+            Ok((head, 200)) => Ok(Some(
+                head.content_length
+                    .and_then(|length| u64::try_from(length).ok())
+                    .unwrap_or(0),
+            )),
+            Ok((_, 404)) | Err(S3Error::HttpFailWithBody(404, _)) => Ok(None),
+            Ok((_, status)) => Err(StorageError::Unavailable(format!("HEAD answered {status}"))),
+            Err(e) => Err(StorageError::Unavailable(e.to_string())),
+        }
+    }
+
+    fn presign_ttl_secs(&self) -> u32 {
+        self.ttl_secs
     }
 }

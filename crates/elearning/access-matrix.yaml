@@ -37,6 +37,7 @@ operations:
   POST /api/v1/admin/elearning/formations/: {access: admin, roles: [Admin], note: "creates a formation"}
   PATCH /api/v1/admin/elearning/formations/{formation_id}/: {access: admin, roles: [Admin], note: "replaces a formation"}
   DELETE /api/v1/admin/elearning/formations/{formation_id}/: {access: admin, roles: [Admin]}
+  POST /api/v1/admin/elearning/uploads/: {access: admin, roles: [Admin], note: "signs the upload of a course file, writes nothing"}
   POST /api/v1/admin/elearning/formations/{formation_id}/reminders/:
     access: admin
     roles: [Admin]
