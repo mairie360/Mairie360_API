@@ -686,21 +686,38 @@ const FORGED_REGISTRATION = {
 };
 
 const policyHandlers = {
+  // Registering a passkey asks for the current password again: a throwaway account that knows it.
   'POST /api/v1/user/me/passkeys/options/': ({ request }) =>
-    withPasskeysAllowed(() =>
-      check(request(), {
-        'passkey registration options 200': (r) => r.status === 200 && !!r.json('options.publicKey.challenge'),
-      })),
+    withPasskeysAllowed(() => {
+      const account = activeAccount('passkey');
+      try {
+        return check(
+          request({ body: { current_password: PASSWORD }, headers: bearer(login(account).jwt) }),
+          {
+            'passkey registration options 200': (r) => r.status === 200 && !!r.json('options.publicKey.challenge'),
+          },
+        );
+      } finally {
+        deleteUser(account.id);
+      }
+    }),
   'POST /api/v1/user/me/passkeys/': ({ request }) =>
     withPasskeysAllowed(() => {
-      fixture('POST', '/api/v1/user/me/passkeys/options/', {});
-      return check(
-        request({
-          body: { label: 'k6', credential: FORGED_REGISTRATION },
-          params: { responseCallback: http.expectedStatuses(400) },
-        }),
-        { 'forged registration 400': (r) => r.status === 400 },
-      );
+      const account = activeAccount('passkey');
+      try {
+        const headers = bearer(login(account).jwt);
+        fixture('POST', '/api/v1/user/me/passkeys/options/', { current_password: PASSWORD }, { headers });
+        return check(
+          request({
+            body: { label: 'k6', credential: FORGED_REGISTRATION },
+            headers,
+            params: { responseCallback: http.expectedStatuses(400) },
+          }),
+          { 'forged registration 400': (r) => r.status === 400 },
+        );
+      } finally {
+        deleteUser(account.id);
+      }
     }),
   'DELETE /api/v1/user/me/passkeys/{id}/': ({ request }) =>
     check(

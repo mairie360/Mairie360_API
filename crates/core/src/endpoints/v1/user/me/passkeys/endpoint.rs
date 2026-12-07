@@ -1,6 +1,8 @@
 use super::view::{
-    PasskeyRegisterOptionsView, PasskeyRegisterView, PasskeyRenameView, PasskeyView,
+    PasskeyRegisterOptionsView, PasskeyRegisterView, PasskeyRenameView, PasskeyReverificationView,
+    PasskeyView, Reverification,
 };
+use crate::auth_client::PasswordCheck;
 use crate::client_ip::client_ip;
 use crate::database::passkeys::{
     DeletePasskeyQueryView, DeletedPasskeyRecord, InsertPasskeyQueryView,
@@ -12,6 +14,7 @@ use crate::endpoints::db_error::{self, DbFailure};
 use crate::endpoints::validation::ValidatedJson;
 use crate::passkeys::{self, Passkeys};
 use crate::rate_limit::{too_many_requests_response, user_key, RateLimits};
+use crate::second_factor::SecretCipher;
 use crate::two_factor;
 use actix_web::http::StatusCode;
 use actix_web::{
@@ -36,6 +39,11 @@ pub enum PasskeyError {
     /// This credential is already registered.
     AlreadyRegistered,
     TooManyRequests(u64),
+    /// The current password or the second-factor code given to re-verify the agent is wrong.
+    ReverificationFailed,
+    /// A code was given but the instance has no `TOTP_ENCRYPTION_KEY`, or the authentication API
+    /// could not check the password.
+    ReverificationUnavailable,
     DatabaseError,
 }
 
@@ -48,6 +56,12 @@ impl std::fmt::Display for PasskeyError {
             Self::NotFound => write!(f, "Passkey not found."),
             Self::AlreadyRegistered => write!(f, "This passkey is already registered."),
             Self::TooManyRequests(_) => write!(f, "Too many requests, please try again later."),
+            Self::ReverificationFailed => {
+                write!(f, "The current password or the code is incorrect.")
+            }
+            Self::ReverificationUnavailable => {
+                write!(f, "The password or the code cannot be checked right now.")
+            }
             Self::DatabaseError => write!(f, "An error occurred while accessing the database."),
         }
     }
@@ -62,6 +76,8 @@ impl ResponseError for PasskeyError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::AlreadyRegistered => StatusCode::CONFLICT,
             Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
+            Self::ReverificationFailed => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::ReverificationUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -90,6 +106,59 @@ pub(crate) fn spend_budget(limits: Option<&RateLimits>, user_id: u64) -> Result<
             .map_err(|refused| PasskeyError::TooManyRequests(refused.retry_after_seconds))?;
     }
     Ok(())
+}
+
+/// Checks the proof that the agent at the keyboard owns the account before a passkey is added: the
+/// current password (checked by the authentication API, spending the per-user password budget) or a
+/// second-factor code under the instance policy. A session JWT alone is never enough.
+async fn reverify(
+    state: &AppState,
+    checker: &PasswordCheck,
+    limits: Option<&RateLimits>,
+    secrets: Option<&SecretCipher>,
+    user_id: u64,
+    proof: Reverification<'_>,
+) -> Result<(), PasskeyError> {
+    match proof {
+        Reverification::Password(password) => {
+            if let Some(limits) = limits {
+                limits
+                    .password_check_per_user
+                    .hit(&user_key(user_id))
+                    .map_err(|refused| {
+                        PasskeyError::TooManyRequests(refused.retry_after_seconds)
+                    })?;
+            }
+            // The authentication API compares the password with the hash: this API cannot read it.
+            match checker.is_password_of(user_id, password).await {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(PasskeyError::ReverificationFailed),
+                Err(e) => {
+                    tracing::error!("Passkey re-verification: {e}");
+                    Err(PasskeyError::ReverificationUnavailable)
+                }
+            }
+        }
+        Reverification::Code(code) => {
+            let cipher = secrets.ok_or(PasskeyError::ReverificationUnavailable)?;
+            let policy = two_factor::load_policy(state.get_smart_db())
+                .await
+                .map_err(|e| db_failure("passkey re-verification policy", &e))?;
+            match two_factor::verify_code_under_policy(
+                state.get_smart_db(),
+                cipher,
+                &policy,
+                user_id,
+                code,
+            )
+            .await
+            {
+                Ok(()) => Ok(()),
+                Err(two_factor::VerifyError::Internal) => Err(PasskeyError::DatabaseError),
+                Err(_) => Err(PasskeyError::ReverificationFailed),
+            }
+        }
+    }
 }
 
 /// Passkeys are configured (`503` otherwise) and accepted by the administrator (`403` otherwise).
@@ -226,7 +295,18 @@ pub async fn list_my_passkeys(
                    are accepted; the passkeys already registered are excluded). The ceremony is \
                    kept two minutes and read once: send the browser's answer to \
                    `POST /api/v1/user/me/passkeys/`. Starting again replaces the pending one.\n\n\
-                   Rate limited per user, like the second-factor codes.",
+                   **Re-verification:** the body carries exactly one proof that the agent at the \
+                   keyboard owns the account, the current password (`current_password`) or a \
+                   second-factor code (`code`: TOTP, or an unused backup code when the policy \
+                   accepts them). The session JWT alone never adds a passkey, even right after a \
+                   sign-in. A wrong proof answers `422` and starts nothing.\n\n\
+                   Rate limited per user, like the second-factor codes; a password check also \
+                   spends the per-user password budget.",
+    request_body(
+        content = PasskeyReverificationView,
+        description = "Exactly one of `current_password` or `code`.",
+        example = json!({ "current_password": "your-current-password" })
+    ),
     responses(
         (
             status = 200,
@@ -252,11 +332,25 @@ pub async fn list_my_passkeys(
             example = json!("Jeton expiré")
         ),
         (
+            status = 400,
+            description = "Malformed JSON body, neither or both of `current_password` and `code`, or a value that is too long or holds a control character.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("Invalid `current_password`: give exactly one of `current_password` or `code`")
+        ),
+        (
             status = 403,
             description = "The administrator does not accept passkeys (two-factor policy).",
             body = String,
             content_type = "text/plain",
             example = json!("Passkeys are not allowed on this instance.")
+        ),
+        (
+            status = 422,
+            description = "The current password or the second-factor code is wrong (also when the account has no second factor, or when the code was already spent). Distinct from `403` so that the screen can ask for the proof again instead of saying passkeys are refused.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("The current password or the code is incorrect.")
         ),
         (
             status = 429,
@@ -275,7 +369,7 @@ pub async fn list_my_passkeys(
         ),
         (
             status = 503,
-            description = "The instance has no `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_ORIGIN`.",
+            description = "The instance has no `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_ORIGIN`, a code was given and the instance has no `TOTP_ENCRYPTION_KEY`, or the authentication API could not check the password.",
             body = String,
             content_type = "text/plain",
             example = json!("Passkeys are not configured.")
@@ -288,11 +382,25 @@ pub async fn list_my_passkeys(
 pub async fn passkey_register_options(
     state: web::Data<AppState>,
     auth_user: AuthenticatedUser,
+    body: ValidatedJson<PasskeyReverificationView>,
+    checker: web::Data<PasswordCheck>,
     limits: Option<web::Data<RateLimits>>,
     relying_party: Option<web::Data<Passkeys>>,
+    secrets: Option<web::Data<SecretCipher>>,
 ) -> Result<impl Responder, PasskeyError> {
-    spend_budget(limits.as_ref().map(web::Data::get_ref), auth_user.id)?;
+    let limits = limits.as_ref().map(web::Data::get_ref);
+    spend_budget(limits, auth_user.id)?;
     let relying_party = ensure_available(&state, relying_party.as_ref()).await?;
+    let proof = body.0.proof().ok_or(PasskeyError::ReverificationFailed)?;
+    reverify(
+        &state,
+        &checker,
+        limits,
+        secrets.as_ref().map(web::Data::get_ref),
+        auth_user.id,
+        proof,
+    )
+    .await?;
     let options = start_registration(&state, relying_party, auth_user.id).await?;
     Ok(HttpResponse::Ok().json(options))
 }

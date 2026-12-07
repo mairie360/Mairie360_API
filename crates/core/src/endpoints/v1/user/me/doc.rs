@@ -66,6 +66,7 @@ use utoipa::OpenApi;
         super::two_factor::view::BackupCodesView,
         super::passkeys::view::PasskeyView,
         super::passkeys::view::PasskeyRegisterOptionsView,
+        super::passkeys::view::PasskeyReverificationView,
         super::passkeys::view::PasskeyRegisterView,
         super::passkeys::view::PasskeyRenameView,
         crate::database::security_alerts::SecurityAlert
