@@ -1932,6 +1932,166 @@
               "response": []
             },
             {
+              "name": "MAIR-1338 The text filter finds the project by part of its name, whatever the case",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/projects/?limit=500&search=PLACE%20DU%20MARCH%C3%89",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "projects",
+                    ""
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "500"
+                    },
+                    {
+                      "key": "search",
+                      "value": "PLACE%20DU%20MARCH%C3%89"
+                    }
+                  ]
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"The new project is found by an upper-case part of its name\", function () {",
+                      "    const ids = pm.response.json().projects.map((project) => project.id);",
+                      "    pm.expect(ids).to.include(Number(pm.environment.get(\"project_id\")));",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "response": []
+            },
+            {
+              "name": "MAIR-1338 The text filter finds the project by its description",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/projects/?limit=500&search=voirie%202026",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "projects",
+                    ""
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "500"
+                    },
+                    {
+                      "key": "search",
+                      "value": "voirie%202026"
+                    }
+                  ]
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"The new project is found by its description\", function () {",
+                      "    const ids = pm.response.json().projects.map((project) => project.id);",
+                      "    pm.expect(ids).to.include(Number(pm.environment.get(\"project_id\")));",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "response": []
+            },
+            {
+              "name": "MAIR-1338 A % in the text filter is not a wildcard",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/projects/?limit=500&search=R%C3%A9fection%25march%C3%A9",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "projects",
+                    ""
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "500"
+                    },
+                    {
+                      "key": "search",
+                      "value": "R%C3%A9fection%25march%C3%A9"
+                    }
+                  ]
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "// As a wildcard, `%` would match « Réfection de la place du marché (newman) ».",
+                      "pm.test(\"The project is not found by a term whose % would bridge its name\", function () {",
+                      "    const ids = pm.response.json().projects.map((project) => project.id);",
+                      "    pm.expect(ids).to.not.include(Number(pm.environment.get(\"project_id\")));",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "response": []
+            },
+            {
               "name": "Get the project",
               "request": {
                 "method": "GET",
