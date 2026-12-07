@@ -59,8 +59,11 @@ here, session state and revocation list written by both).
   check itself (no grant on the hash). `core_api::auth_client::PasswordCheck` calls
   `POST {AUTH_API_URL}/internal/v1/passwords/verify` with the header
   `X-Internal-Token: {INTERNAL_API_TOKEN}` for `POST /user/me/password`, the e-mail change of
-  `PATCH /user/me/` and `POST /user/me/2fa/disable/`. An authentication API that does not answer
-  is never read as a right password.
+  `PATCH /user/me/`, `POST /user/me/2fa/disable/` and the passkey registration
+  `POST /user/me/passkeys/options/` (MAIR-1286: its body carries exactly one proof, `current_password`
+  or a second-factor `code` checked here under the policy; `400` without, `403` when wrong, `503`
+  when the password cannot be checked, so a session JWT alone never adds a passkey). An
+  authentication API that does not answer is never read as a right password.
 - **Configuration**: `AUTH_API_URL` (base URL of the authentication API inside the cluster) and
   `INTERNAL_API_TOKEN` (the service secret both hold, at least 32 characters) are **required**:
   `CoreModule::start()` refuses to start without them. This API holds no `JWT_PRIVATE_KEY` and

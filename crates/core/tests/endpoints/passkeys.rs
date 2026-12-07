@@ -6,10 +6,13 @@ use crate::common::fake_resend;
 use crate::common::sessions::CreateSessionQueryView;
 use crate::common::{core_db_url, get_raw_pool};
 use actix_web::{http::StatusCode, test, web, App};
+use base64::{engine::general_purpose, Engine as _};
 use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
 use core_api::passkeys::Passkeys;
+use core_api::second_factor::{code_for_step, now_unix, step_at, SecretCipher};
 use core_api::session_jwt::generate_session_jwt;
+use data_encoding::BASE32_NOPAD;
 use mairie360_api_lib::test_setup::queries_setup::ADMIN_ID;
 use mairie360_api_lib::test_setup::redis_setup::get_shared_redis;
 use mairie360_api_lib::{password::hash_password, security::JwtMiddleware, state::AppState};
@@ -33,8 +36,19 @@ const ORIGIN: &str = "https://localhost";
 /// Same wiring as `main.rs`; `$passkeys` is an `Option<web::Data<Passkeys>>`.
 macro_rules! init_app {
     ($state:expr, $passkeys:expr) => {{
+        init_app!(
+            $state,
+            $passkeys,
+            crate::common::password_check::password_check().await
+        )
+    }};
+    ($state:expr, $passkeys:expr, $checker:expr) => {{
         let app = App::new()
             .app_data($state.clone())
+            .app_data($checker)
+            .app_data(web::Data::new(
+                SecretCipher::from_base64(&general_purpose::STANDARD.encode([3u8; 32])).unwrap(),
+            ))
             .app_data(fake_resend::account_emails());
         let app = match &$passkeys {
             Some(passkeys) => app.app_data(passkeys.clone()),
@@ -127,6 +141,11 @@ async fn bearer(user_id: u64) -> (&'static str, String) {
     ("Authorization", format!("Bearer {jwt}"))
 }
 
+/// The proof the registration asks for: the current password of the account.
+fn reverification() -> Value {
+    json!({ "current_password": PASSWORD })
+}
+
 fn post(uri: &str, body: &Value) -> test::TestRequest {
     test::TestRequest::post().uri(uri).set_json(body)
 }
@@ -150,7 +169,7 @@ macro_rules! register {
     ($app:expr, $device:expr, $auth:expr, $label:expr) => {{
         let (status, _, body) = json_of!(
             $app,
-            post("/api/v1/user/me/passkeys/options/", &json!({})).insert_header($auth.clone())
+            post("/api/v1/user/me/passkeys/options/", &reverification()).insert_header($auth.clone())
         );
         assert_eq!(status, StatusCode::OK, "registration options: {body}");
         let options = for_software_authenticator(&body["options"]);
@@ -270,7 +289,7 @@ async fn mair_810_a_registration_challenge_is_read_once_and_needs_a_start() {
     // No registration started.
     let (_, _, body) = json_of!(
         app,
-        post("/api/v1/user/me/passkeys/options/", &json!({})).insert_header(auth.clone())
+        post("/api/v1/user/me/passkeys/options/", &reverification()).insert_header(auth.clone())
     );
     let options = for_software_authenticator(&body["options"]);
     let credential = device.do_registration(origin(), options).unwrap();
@@ -309,7 +328,7 @@ async fn mair_810_passkeys_answer_503_without_webauthn_configuration() {
 
     let (status, _, _) = json_of!(
         app,
-        post("/api/v1/user/me/passkeys/options/", &json!({})).insert_header(auth.clone())
+        post("/api/v1/user/me/passkeys/options/", &reverification()).insert_header(auth.clone())
     );
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 
@@ -343,7 +362,7 @@ async fn mair_810_the_policy_gates_passkeys_and_the_administrator_may_allow_them
         .unwrap();
     let (status, _, _) = json_of!(
         app,
-        post("/api/v1/user/me/passkeys/options/", &json!({})).insert_header(auth.clone())
+        post("/api/v1/user/me/passkeys/options/", &reverification()).insert_header(auth.clone())
     );
     assert_eq!(status, StatusCode::FORBIDDEN);
 
@@ -361,7 +380,7 @@ async fn mair_810_the_policy_gates_passkeys_and_the_administrator_may_allow_them
     assert_eq!(body["passkey_allowed"], json!(true));
     let (status, _, _) = json_of!(
         app,
-        post("/api/v1/user/me/passkeys/options/", &json!({})).insert_header(auth)
+        post("/api/v1/user/me/passkeys/options/", &reverification()).insert_header(auth)
     );
     assert_eq!(status, StatusCode::OK);
 }
@@ -386,7 +405,7 @@ async fn mair_810_a_passkey_is_registered_from_any_front_of_the_relying_party() 
 
     let (_, _, body) = json_of!(
         app,
-        post("/api/v1/user/me/passkeys/options/", &json!({})).insert_header(auth.clone())
+        post("/api/v1/user/me/passkeys/options/", &reverification()).insert_header(auth.clone())
     );
     let options = for_software_authenticator(&body["options"]);
     let credential = device
@@ -453,7 +472,7 @@ async fn mair_810_registration_options_require_a_discoverable_credential() {
     // The sign-in names no account: a passkey that is not discoverable could never be offered.
     let (_, _, options) = json_of!(
         app,
-        post("/api/v1/user/me/passkeys/options/", &json!({})).insert_header(auth)
+        post("/api/v1/user/me/passkeys/options/", &reverification()).insert_header(auth)
     );
     let selection = &options["options"]["publicKey"]["authenticatorSelection"];
     assert_eq!(selection["residentKey"], json!("required"), "{options}");
@@ -572,4 +591,110 @@ async fn mair_811_rename_a_passkey() {
         list[0]["label"], "Ordinateur de la mairie",
         "the refused renames changed nothing"
     );
+}
+
+const OPTIONS: &str = "/api/v1/user/me/passkeys/options/";
+
+#[actix_web::test]
+async fn mair_1286_a_session_jwt_alone_never_starts_a_passkey_registration() {
+    let env = env().await;
+    let app = init_app!(env.state, env.passkeys);
+    let (id, _) = create_account(&env.raw).await;
+    let auth = bearer(u64::try_from(id).unwrap()).await;
+
+    for (body, expected) in [
+        (json!({}), StatusCode::BAD_REQUEST),
+        (
+            json!({ "current_password": PASSWORD, "code": "123456" }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "current_password": "Wrong!Pass123" }),
+            StatusCode::FORBIDDEN,
+        ),
+        // The account has no second factor: a code proves nothing.
+        (json!({ "code": "123456" }), StatusCode::FORBIDDEN),
+    ] {
+        let (status, _, _) = json_of!(app, post(OPTIONS, &body).insert_header(auth.clone()));
+        assert_eq!(status, expected, "{body}");
+    }
+    let (status, _, _) = json_of!(
+        app,
+        test::TestRequest::post()
+            .uri(OPTIONS)
+            .insert_header(auth.clone())
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "no body at all");
+
+    // No ceremony was started by a refused proof: an answer registers nothing.
+    let (status, _, _) = json_of!(
+        app,
+        post(
+            "/api/v1/user/me/passkeys/",
+            &json!({ "label": "Stolen", "credential": {
+                "id": "AAAA", "rawId": "AAAA", "type": "public-key",
+                "response": { "attestationObject": "AAAA", "clientDataJSON": "AAAA" }
+            } })
+        )
+        .insert_header(auth.clone())
+    );
+    assert_ne!(status, StatusCode::CREATED);
+    let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_passkeys WHERE user_id = $1")
+        .bind(id)
+        .fetch_one(&env.raw)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+}
+
+#[actix_web::test]
+async fn mair_1286_an_unanswered_password_check_starts_nothing() {
+    let env = env().await;
+    let app = init_app!(
+        env.state,
+        env.passkeys,
+        crate::common::password_check::unavailable_password_check()
+    );
+    let (id, _) = create_account(&env.raw).await;
+    let auth = bearer(u64::try_from(id).unwrap()).await;
+
+    let (status, _, _) = json_of!(app, post(OPTIONS, &reverification()).insert_header(auth));
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[actix_web::test]
+async fn mair_1286_a_totp_code_starts_the_registration_once() {
+    let env = env().await;
+    let app = init_app!(env.state, env.passkeys);
+    let (id, _) = create_account(&env.raw).await;
+    let auth = bearer(u64::try_from(id).unwrap()).await;
+
+    let (status, _, setup) = json_of!(
+        app,
+        test::TestRequest::post()
+            .uri("/api/v1/user/me/2fa/setup/")
+            .insert_header(auth.clone())
+    );
+    assert_eq!(status, StatusCode::OK, "{setup}");
+    let secret = BASE32_NOPAD
+        .decode(setup["secret"].as_str().unwrap().as_bytes())
+        .unwrap();
+    let (status, _, confirmed) = json_of!(
+        app,
+        post(
+            "/api/v1/user/me/2fa/confirm/",
+            &json!({ "code": code_for_step(&secret, step_at(now_unix())) })
+        )
+        .insert_header(auth.clone())
+    );
+    assert_eq!(status, StatusCode::OK, "{confirmed}");
+
+    let code = json!({ "code": code_for_step(&secret, step_at(now_unix()) + 1) });
+    let (status, _, body) = json_of!(app, post(OPTIONS, &code).insert_header(auth.clone()));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["options"]["publicKey"]["challenge"].is_string());
+
+    // The step is spent: the same code does not prove anything a second time.
+    let (status, _, _) = json_of!(app, post(OPTIONS, &code).insert_header(auth));
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
