@@ -148,7 +148,7 @@ operations:
   GET /api/v1/admin/two-factor-policy: {access: admin, roles: [Admin], note: "reads the two-factor policy of the instance (MAIR-808)"}
   PUT /api/v1/admin/two-factor-policy: {access: admin, roles: [Admin], note: "replaces the two-factor policy: mandatory or not, allowed modes; audited (MAIR-808)"}
   GET /api/v1/admin/security-alerts/: {access: admin, roles: [Admin], personal: [user, ip_address, device_info], note: "stolen-session alerts of the last 30 days (MAIR-773)"}
-  POST /api/v1/admin/users/{userId}/erase: {access: admin, roles: [Admin], note: "erasure (GDPR art. 17, MAIR-289): anonymize_user(), sessions revoked"}
+  POST /api/v1/admin/users/{userId}/erase: {access: admin, roles: [Admin], note: "erasure (GDPR art. 17, MAIR-289): checked by fn_erasure_refusal, run by the compliance service, sessions revoked"}
   GET /api/v1/admin/users/{userId}/export: {access: admin, roles: [Admin], personal: [user, data], note: "export_user_data() (GDPR art. 15 and 20, MAIR-289)"}
   POST /api/v1/admin/users/{userId}/roles/: {access: admin, roles: [Admin]}
   DELETE /api/v1/admin/users/{userId}/roles/{roleId}: {access: admin, roles: [Admin]}

@@ -4,6 +4,7 @@
 #![allow(clippy::multiple_crate_versions)]
 pub mod auth_client;
 pub mod client_ip;
+pub mod compliance_client;
 pub mod database;
 pub mod email_change;
 pub mod emails;
@@ -28,12 +29,13 @@ use actix_web::web;
 
 /// What the module registers in the application of the single API, next to the `AppState` its
 /// handlers share with the server: the account e-mails, the password check of the authentication
-/// API, the per-route rate limits, the cipher of the second-factor secrets and the passkey
+/// API, the erasure through the compliance service, the per-route rate limits, the cipher of the second-factor secrets and the passkey
 /// configuration.
 #[derive(Clone)]
 pub struct CoreModule {
     emails: web::Data<emails::AccountEmails>,
     password_check: web::Data<auth_client::PasswordCheck>,
+    erasure: web::Data<compliance_client::ComplianceErasure>,
     rate_limits: Option<web::Data<rate_limit::RateLimits>>,
     second_factor_cipher: Option<web::Data<second_factor::SecretCipher>>,
     passkeys: Option<web::Data<passkeys::Passkeys>>,
@@ -41,6 +43,7 @@ pub struct CoreModule {
 
 impl CoreModule {
     /// Reads the configuration of the module (e-mails, `AUTH_API_URL` / `INTERNAL_API_TOKEN`,
+    /// `COMPLIANCE_API_URL` / `COMPLIANCE_API_TOKEN`,
     /// `RATE_LIMIT_ENABLED`, `TOTP_ENCRYPTION_KEY`, `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_ORIGIN`). Call
     /// it once, inside the runtime.
     ///
@@ -63,9 +66,14 @@ impl CoreModule {
             auth_client::PasswordCheck::from_env()
                 .map_err(|error| format!("authentication API: {error}"))?,
         );
+        let erasure = web::Data::new(
+            compliance_client::ComplianceErasure::from_env()
+                .map_err(|error| format!("compliance service: {error}"))?,
+        );
         Ok(Self {
             emails,
             password_check,
+            erasure,
             rate_limits: rate_limit::RateLimits::from_env().map(web::Data::new),
             second_factor_cipher,
             passkeys,
@@ -77,6 +85,7 @@ impl CoreModule {
     pub fn register(&self, cfg: &mut web::ServiceConfig) {
         cfg.app_data(self.emails.clone());
         cfg.app_data(self.password_check.clone());
+        cfg.app_data(self.erasure.clone());
         if let Some(limits) = &self.rate_limits {
             cfg.app_data(limits.clone());
         }

@@ -25,6 +25,10 @@ x-common-env: &common-env
   # private key of the run goes to `auth` alone.
   AUTH_API_URL: http://auth:3000
   INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN must be set, run the matching *_test.sh script}
+  # The erasure of an account is run by the compliance service of the stack (`compliance`):
+  # this API checks the request, then calls it with the service secret it holds.
+  COMPLIANCE_API_URL: http://compliance:3004
+  COMPLIANCE_API_TOKEN: ${COMPLIANCE_API_TOKEN:?COMPLIANCE_API_TOKEN must be set, run the matching *_test.sh script}
   TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:?TOTP_ENCRYPTION_KEY must be set, run the matching *_test.sh script}
   WEBAUTHN_RP_ID: "localhost"
   WEBAUTHN_RP_ORIGIN: "http://localhost"
@@ -89,6 +93,7 @@ services:
       -Dallow_template_admin=true
       -Dmairie360_api_password=mairie360-api-password
       -Dauth_api_password=auth-api-password
+      -Dcompliance_api_password=compliance-api-password
     networks:
       - backend
 
@@ -178,6 +183,50 @@ services:
     networks:
       - backend
 
+  # The compliance service, as published: it runs the erasure of an account (Resend, database,
+  # S3, Redis, backup key) when this API asks for it. Same Postgres (under its own role,
+  # `compliance_api`) and Redis; no connector is configured, so the steps outside the database
+  # are recorded as skipped. Its scheduled scan is off: it would act on the rows of the run.
+  compliance:
+    image: ghcr.io/mairie360/compliance-api:${UPSTREAM_TAG:-dev}
+    pull_policy: ${UPSTREAM_PULL_POLICY:-always}
+    restart: always
+    expose:
+      - "3004"
+    networks:
+      - backend
+    environment:
+      HOST: "0.0.0.0"
+      PORT: 3004
+      REDIS_URL: redis://redis:6379
+      DB_TYPE: postgres
+      DB_NAME: mairie_360_database
+      DB_USER: compliance_api
+      DB_HOST: postgres
+      DB_PASSWORD: compliance-api-password
+      DB_PORT: 5432
+      COMPLIANCE_API_TOKEN: ${COMPLIANCE_API_TOKEN:?COMPLIANCE_API_TOKEN must be set, run the matching *_test.sh script}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?JWT_PUBLIC_KEY must be set, run the matching *_test.sh script}
+      JWT_TIMEOUT: 3600
+      SCAN_INTERVAL_SECONDS: "0"
+    depends_on:
+      liquibase:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # Distroless too: the API waits for this sidecar, it cannot erase an account without the service.
+  compliance-ready:
+    image: curlimages/curl:latest@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    depends_on:
+      compliance:
+        condition: service_started
+    command: >
+      sh -c 'until curl -fsS http://compliance:3004/ready >/dev/null; do
+      echo "waiting for compliance..."; sleep 2; done; echo "compliance ready"'
+    networks:
+      - backend
+
   mairie360:
     container_name: mairie360-api-integration
     # The API under test: the published ghcr.io/mairie360/mairie360-api:dev-<sha> image in CI, or
@@ -203,6 +252,8 @@ services:
     depends_on:
       auth-ready:
         condition: service_completed_successfully
+      compliance-ready:
+        condition: service_completed_successfully
       seeder:
         condition: service_completed_successfully
       redis:
@@ -223,7 +274,8 @@ services:
       - backend
 
   # Replays tests/postman/collection.json against the `mairie360` service; the journeys sign their
-  # accounts in through the `auth` service. `baseUrl` and `authBaseUrl` are injected here so the
+  # accounts in through the `auth` service and read back the erasure steps on `compliance` with
+  # its service secret. `baseUrl`, `authBaseUrl` and `complianceBaseUrl` are injected here so the
   # committed environment stays usable from a host shell (http://localhost:3000 and :3007).
   # `--bail` stops at the first failing request; the exit code is what integration_test.sh returns.
   newman:
@@ -254,6 +306,8 @@ services:
       --env-var jwt_expired=${JWT_EXPIRED:?JWT_EXPIRED must be set, run ./integration_test.sh}
       --env-var baseUrl=http://mairie360:3000
       --env-var authBaseUrl=http://auth:3000
+      --env-var complianceBaseUrl=http://compliance:3004
+      --env-var complianceToken=${COMPLIANCE_API_TOKEN:?COMPLIANCE_API_TOKEN must be set, run ./integration_test.sh}
       --env-var fakeResendUrl=http://fake-resend:8080
       --env-var jwtSignerUrl=http://jwt-signer:8080
       --bail

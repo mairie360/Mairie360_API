@@ -48,6 +48,47 @@ impl Display for AnonymizeUserQueryView {
     }
 }
 
+/// `fn_erasure_refusal($1)`: why `anonymize_user()` would refuse to erase the account
+/// (`unknown_user`, `seeded_admin`, `no_admin`), `None` when it can. Read-only: the business API
+/// asks it before handing the erasure to the compliance service.
+#[derive(Deserialize)]
+pub struct ErasureRefusalQueryView {
+    user_id: u64,
+    params: Vec<QueryParam>,
+}
+
+impl ErasureRefusalQueryView {
+    #[must_use]
+    pub fn new(user_id: u64) -> Self {
+        Self {
+            user_id,
+            params: vec![QueryParam::I32(id_to_sql(user_id))],
+        }
+    }
+}
+
+impl ApiRequestDto for ErasureRefusalQueryView {
+    fn query_sql(&self) -> &'static str {
+        "SELECT to_jsonb(t) FROM (SELECT fn_erasure_refusal($1) AS reason) t"
+    }
+
+    fn query_params(&self) -> &[QueryParam] {
+        &self.params
+    }
+}
+
+impl Display for ErasureRefusalQueryView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ErasureRefusalQueryView: user_id = {}", self.user_id)
+    }
+}
+
+/// The answer of [`ErasureRefusalQueryView`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErasureRefusal {
+    pub reason: Option<String>,
+}
+
 /// What `anonymize_user()` did. `handed_over_to`, `deleted_private_events` and
 /// `revoked_sessions` are absent when the account was already anonymized.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

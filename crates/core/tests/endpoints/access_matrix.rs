@@ -126,6 +126,12 @@ macro_rules! init_app {
             App::new()
                 .app_data($state.clone())
                 .app_data(crate::common::password_check::password_check().await)
+                .app_data(
+                    crate::common::compliance::database_erasure(
+                        get_raw_pool(crate::common::own_db_url().await).await,
+                    )
+                    .0,
+                )
                 .service(health::health)
                 .service(ready::ready)
                 .service(

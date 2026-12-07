@@ -195,6 +195,14 @@ if [ -n "${ADMIN_JWT:-}" ] && grep -qF -- "${ADMIN_JWT##*.}" "$RUN_DIR/container
     exit 1
 fi
 
+# The service secrets of the run are credentials: none may appear in a log (the API presents them
+# to the authentication API and to the compliance service on every call).
+for secret in "${INTERNAL_API_TOKEN:-}" "${COMPLIANCE_API_TOKEN:-}"; do
+    if [ -n "$secret" ] && grep -qF -- "$secret" "$RUN_DIR/containers.log"; then
+        echo "A service secret of the run appears in the container logs."
+        exit 1
+    fi
+done
 echo "==> [5/5] Removing the stack..."
 if ! docker compose -f "$COMPOSE_FILE" down -v --remove-orphans; then
     echo "Could not remove the stack and its volumes."

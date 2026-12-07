@@ -110,10 +110,24 @@ credentials). Its `AdminMiddleware` reads the state of the application, so
 budget of their own.
 
 **Core** (`crates/core`): users, the sessions of a signed-in agent, roles, groups, resource access
-and their administration (the sign-in routes live in the authentication API, see above). Its
-routes keep their paths (`/sessions`, `/user`, `/groups`, `/roles`, `/ressources`, `/admin`); its
+and their administration (the sign-in routes live in the authentication API, see above). The
+erasure of an account (`POST /api/v1/admin/users/{userId}/erase`) is run by the compliance service of
+the instance (`Compliance_API`): the route checks the request (`fn_erasure_refusal`, read-only, so a
+refused or unknown account never reaches the service and keeps its Resend contact), then
+`core_api::compliance_client::ComplianceErasure` calls `POST {COMPLIANCE_API_URL}/api/v1/erasures/{id}`
+with `X-Internal-Token: {COMPLIANCE_API_TOKEN}`; the service runs Resend, `anonymize_user()`, S3, Redis
+and the backup key, and this API publishes to the revocation list the sessions `anonymize_user()`
+closed. `200` once the account is anonymized (`pending_steps` lists the steps outside the database the
+service still retries), `202` while an earlier step blocks the anonymization, `502` when the service
+does not answer. Both variables are **required** (`CoreModule::start()` refuses to start without
+them); every stack runs the published `ghcr.io/mairie360/compliance-api:${UPSTREAM_TAG:-dev}` as
+`compliance` (role `compliance_api`, scheduled scan off) with its `compliance-ready` sidecar, and
+`test_secrets.sh` generates the secret both get (`tests/mair_1314_compliance_stacks.rs`). The cargo
+tests stand for the service with `tests/common/compliance.rs`. The
+routes of the module keep their paths (`/sessions`, `/user`, `/groups`, `/roles`, `/ressources`, `/admin`); its
 search is `/api/v1/user/search`. `core_api::CoreModule::start` only reads its configuration
-(e-mails through Resend, `AUTH_API_URL` / `INTERNAL_API_TOKEN`, `RATE_LIMIT_ENABLED`,
+(e-mails through Resend, `AUTH_API_URL` / `INTERNAL_API_TOKEN`, `COMPLIANCE_API_URL` /
+`COMPLIANCE_API_TOKEN`, `RATE_LIMIT_ENABLED`,
 `TOTP_ENCRYPTION_KEY`, `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_ORIGIN`) and registers its own types in the
 application; it starts no background task. Every route of the module is behind the JWT gate.
 
