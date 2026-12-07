@@ -15004,6 +15004,53 @@
               }
             },
             {
+              "name": "The members assigned at creation are read back with their participation",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// One set-based statement assigns every member at creation: the caller listed takes part,",
+                      "// the others are invited and have not answered yet.",
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"Both members are assigned, the caller accepted and the Responsable pending\", function () {",
+                      "    const members = pm.response.json().members;",
+                      "    const byId = Object.fromEntries(members.map((member) => [String(member.id), member.participation]));",
+                      "    pm.expect(members).to.have.lengthOf(2);",
+                      "    pm.expect(byId[pm.environment.get(\"agent_user_id\") || \"2\"]).to.eql(\"accepted\");",
+                      "    pm.expect(byId[\"4\"]).to.eql(\"pending\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_agent}}"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/events/{{approval_event_id}}/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "events",
+                    "{{approval_event_id}}",
+                    ""
+                  ]
+                }
+              }
+            },
+            {
               "name": "The event of a plain user waits for approval",
               "event": [
                 {
