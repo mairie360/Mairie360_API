@@ -202,3 +202,15 @@ pub async fn member_ids(db: &Database, event_id: u64) -> Vec<u64> {
         .unwrap();
     serde_json::from_value(ids).unwrap()
 }
+
+/// `(user_id, participation)` of every member of `event_id`, sorted by user id.
+pub async fn member_participations(db: &Database, event_id: u64) -> Vec<(u64, String)> {
+    let rows: serde_json::Value = db
+        .fetch_one(&fixture(format!(
+            "SELECT COALESCE(jsonb_agg(jsonb_build_array(user_id, participation::text) \
+             ORDER BY user_id), '[]'::jsonb) FROM event_members WHERE event_id = {event_id}"
+        )))
+        .await
+        .unwrap();
+    serde_json::from_value(rows).unwrap()
+}
