@@ -146,7 +146,7 @@ async fn trigger_delete_message(
         ),
         (
             status = 404,
-            description = "No message `message_id` in this chat, the message is already deleted, or the caller is neither a member of the chat nor an administrator.",
+            description = "No message `message_id` in this chat, the message is already deleted, or the caller is neither a member of the chat nor an administrator (never for a direct chat the administrator is not in).",
             body = String,
             content_type = "text/plain",
             example = json!("Unknown message.")

@@ -120,7 +120,7 @@ async fn trigger_acknowledge_read(
         ),
         (
             status = 404,
-            description = "No chat matches `chat_id`, or the caller is neither one of its members nor an administrator (both cases are deliberately indistinguishable); or `readUntilMessageId` is not a message of this chat (unknown id, or a message of another chat), in which case the body is `Unknown message.`",
+            description = "No chat matches `chat_id`, or the caller is neither one of its members nor an administrator (never for a direct chat the administrator is not in) (both cases are deliberately indistinguishable); or `readUntilMessageId` is not a message of this chat (unknown id, or a message of another chat), in which case the body is `Unknown message.`",
             body = String,
             content_type = "text/plain",
             example = json!("Unknown message.")

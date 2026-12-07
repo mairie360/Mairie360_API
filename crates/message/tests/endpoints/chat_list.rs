@@ -341,13 +341,12 @@ async fn opening_a_chat_returns_its_header_and_the_quotes_with_their_excerpt() {
 }
 
 #[actix_web::test]
-async fn an_administrator_outside_a_direct_chat_sees_both_names() {
+async fn mair_1310_an_administrator_outside_a_direct_chat_cannot_read_it() {
     let (state, sse) = states().await;
     let app = test_app!(state, sse);
     let db = get_fixture_db().await;
-    let (last_a, last_b) = (unique("Martin"), unique("Bertrand"));
-    let alice = named_user(&db, "Alice", &last_a).await;
-    let xavier = named_user(&db, "Xavier", &last_b).await;
+    let alice = named_user(&db, "Alice", &unique("Martin")).await;
+    let xavier = named_user(&db, "Xavier", &unique("Bertrand")).await;
     let admin = admin_id().await;
 
     let (_, body) = send_json!(
@@ -356,21 +355,74 @@ async fn an_administrator_outside_a_direct_chat_sees_both_names() {
             .set_json(json!({ "contact_id": xavier }))
     );
     let chat_id = body["id"].as_u64().unwrap();
+    let (status, _) = send_json!(
+        app,
+        request(
+            Method::POST,
+            &format!("/api/v1/chats/{chat_id}/messages/"),
+            Some(alice)
+        )
+        .set_json(json!({ "content": "Confidentiel voirie" }))
+    );
+    assert!(status.is_success(), "fixture: post: {status}");
 
-    let (status, body) = send_json!(
+    // Read, members, search and post: the same 404 as an unknown chat.
+    for (method, uri) in [
+        (Method::GET, format!("/api/v1/chats/{chat_id}/")),
+        (Method::GET, format!("/api/v1/chats/{chat_id}/users/")),
+        (
+            Method::GET,
+            format!("/api/v1/chats/{chat_id}/search?q=voirie"),
+        ),
+    ] {
+        let (status, _) = send_json!(app, request(method, &uri, Some(admin)));
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+    let (status, _) = send_json!(
+        app,
+        request(
+            Method::POST,
+            &format!("/api/v1/chats/{chat_id}/messages/"),
+            Some(admin)
+        )
+        .set_json(json!({ "content": "Bonjour" }))
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Its participants still read it.
+    let (status, _) = send_json!(
         app,
         request(
             Method::GET,
             &format!("/api/v1/chats/{chat_id}/"),
-            Some(admin)
+            Some(xavier)
         )
     );
     assert_eq!(status, StatusCode::OK);
-    let name = body["chat"]["name"].as_str().unwrap();
-    assert!(
-        name.contains(&format!("Alice {last_a}")) && name.contains(&format!("Xavier {last_b}")),
-        "{name}"
+}
+
+#[actix_web::test]
+async fn mair_1310_an_administrator_still_reads_a_group_chat_they_are_not_in() {
+    let (state, sse) = states().await;
+    let app = test_app!(state, sse);
+    let db = get_fixture_db().await;
+    let alice = named_user(&db, "Alice", &unique("Martin")).await;
+    let xavier = named_user(&db, "Xavier", &unique("Bertrand")).await;
+    let admin = admin_id().await;
+
+    let (status, body) = send_json!(
+        app,
+        request(Method::POST, "/api/v1/chats/", Some(alice))
+            .set_json(json!({ "name": "Voirie", "members": [xavier] }))
     );
-    assert!(body["chat"]["contact_id"].is_null());
-    assert_eq!(body["chat"]["unread_count"], 0);
+    assert!(status.is_success(), "fixture: create: {status}");
+    let chat_id = body["id"].as_u64().unwrap();
+
+    for uri in [
+        format!("/api/v1/chats/{chat_id}/"),
+        format!("/api/v1/chats/{chat_id}/users/"),
+    ] {
+        let (status, _) = send_json!(app, request(Method::GET, &uri, Some(admin)));
+        assert_eq!(status, StatusCode::OK, "{uri}");
+    }
 }
