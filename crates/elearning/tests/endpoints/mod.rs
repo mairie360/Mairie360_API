@@ -14,6 +14,7 @@ pub mod mair_1150_admin;
 pub mod mair_1150_learner;
 pub mod mair_1216_admin_catalog;
 pub mod mair_1228_global_search;
+pub mod mair_1322_uploads;
 pub mod mair_1323_uncompletion;
 pub mod mair_534_negative_cases;
 pub mod mair_680_session_keys;
@@ -48,7 +49,16 @@ pub const PRESIGNED_URL: &str = "https://storage.test/presigned";
 #[derive(Default)]
 pub struct MockFileStorage {
     pub calls: Mutex<Vec<String>>,
+    /// `(key, content type, size)` of every upload it signed.
+    pub uploads: Mutex<Vec<(String, String, u64)>>,
+    /// The objects of the bucket and their size: a test "sends" a file by inserting its key.
+    pub objects: Mutex<std::collections::HashMap<String, u64>>,
+    /// When set, every upload signature and object read fails.
+    pub broken: std::sync::atomic::AtomicBool,
 }
+
+/// Prefix of the upload URLs the mock storage signs.
+pub const PRESIGNED_UPLOAD_URL: &str = "https://storage.test/upload/";
 
 #[async_trait::async_trait]
 impl FileStorage for MockFileStorage {
@@ -59,6 +69,29 @@ impl FileStorage for MockFileStorage {
     ) -> Result<String, StorageError> {
         self.calls.lock().unwrap().push(key.to_string());
         Ok(PRESIGNED_URL.to_string())
+    }
+
+    async fn presigned_upload_url(
+        &self,
+        key: &str,
+        content_type: &str,
+        size_bytes: u64,
+    ) -> Result<String, StorageError> {
+        if self.broken.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(StorageError::Presign("broken".to_string()));
+        }
+        self.uploads
+            .lock()
+            .unwrap()
+            .push((key.to_string(), content_type.to_string(), size_bytes));
+        Ok(format!("{PRESIGNED_UPLOAD_URL}{key}"))
+    }
+
+    async fn object_size(&self, key: &str) -> Result<Option<u64>, StorageError> {
+        if self.broken.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(StorageError::Unavailable("broken".to_string()));
+        }
+        Ok(self.objects.lock().unwrap().get(key).copied())
     }
 }
 

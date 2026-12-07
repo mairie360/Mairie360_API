@@ -14,14 +14,26 @@ use crate::database::admin::formations::update_course::view::UpdateCourseQueryVi
 use crate::endpoints::v1::admin::formations::formation_id::AdminFormationWriteParams;
 use crate::endpoints::v1::admin::formations::post::endpoint::save_modules;
 use crate::endpoints::v1::admin::formations::post::view::{CourseBody, CourseIdView};
+use crate::endpoints::v1::admin::uploads::check::{uploaded_sizes, UploadCheckError};
 use crate::endpoints::validation::{ValidatedJson, ValidationError};
 use crate::error::log_error;
+use crate::storage::FileStorage;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum UpdateFormationError {
     BadRequest(String),
     NotFound,
     DatabaseError,
+    StorageError,
+}
+
+impl From<UploadCheckError> for UpdateFormationError {
+    fn from(error: UploadCheckError) -> Self {
+        match error {
+            UploadCheckError::Missing(reason) => UpdateFormationError::BadRequest(reason),
+            UploadCheckError::Storage => UpdateFormationError::StorageError,
+        }
+    }
 }
 
 impl std::fmt::Display for UpdateFormationError {
@@ -31,6 +43,9 @@ impl std::fmt::Display for UpdateFormationError {
             UpdateFormationError::NotFound => write!(f, "The formation was not found."),
             UpdateFormationError::DatabaseError => {
                 write!(f, "An error occurred while accessing the database.")
+            }
+            UpdateFormationError::StorageError => {
+                write!(f, "An error occurred while accessing the file storage.")
             }
         }
     }
@@ -42,6 +57,7 @@ impl ResponseError for UpdateFormationError {
             UpdateFormationError::BadRequest(_) => StatusCode::BAD_REQUEST,
             UpdateFormationError::NotFound => StatusCode::NOT_FOUND,
             UpdateFormationError::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
+            UpdateFormationError::StorageError => StatusCode::BAD_GATEWAY,
         }
     }
 
@@ -85,9 +101,12 @@ fn refused_id(body: &CourseBody, check: &CourseContentCheckRow) -> Option<Update
 
 async fn trigger_update_formation(
     state: web::Data<AppState>,
+    storage: &dyn FileStorage,
     formation_id: u64,
     body: CourseBody,
 ) -> Result<CourseIdView, UpdateFormationError> {
+    // The uploaded files must have been sent before anything is written.
+    let sizes = uploaded_sizes(storage, &body).await?;
     let db_error = || {
         log_error(
             "trigger_update_formation",
@@ -137,7 +156,7 @@ async fn trigger_update_formation(
     .await
     .map_err(db_error())?;
     // The modules saved just above, new ones included, are the ones the course keeps.
-    let saved_modules = save_modules(&mut tx, formation_id, &body)
+    let saved_modules = save_modules(&mut tx, formation_id, &body, &sizes)
         .await
         .map_err(db_error())?;
     tx.execute(&DeleteCourseContentQueryView::new(
@@ -161,7 +180,9 @@ async fn trigger_update_formation(
                    A module or content carrying an `id` keeps its row (a content may move to \
                    another module of the formation): the progress of the agents on a kept module \
                    is kept. A kept stored file (video, PDF, document, audio) keeps its file, \
-                   only its metadata change, and its type cannot change. The modules and \
+                   only its metadata change, and its type cannot change; a new `pdf` / `video` \
+                   content (without `id`) carries the `upload_key` of a file already sent. The \
+                   modules and \
                    contents the body does not list are deleted, with the progress on them. An \
                    `id` that is not a module or content of this formation answers `400`.\n\n\
                    The enrolments, statuses and ratings are kept as they are.\n\n\
@@ -231,6 +252,13 @@ async fn trigger_update_formation(
             example = json!("Too many requests, retry in 1 s.")
         ),
         (
+            status = 502,
+            description = "The file storage could not be read to check an uploaded file. Nothing is written.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("An error occurred while accessing the file storage.")
+        ),
+        (
             status = 500,
             description = "Database error. Nothing is written.",
             body = String,
@@ -246,10 +274,17 @@ async fn trigger_update_formation(
 #[patch("/")]
 pub async fn update_formation(
     state: web::Data<AppState>,
+    storage: web::Data<dyn FileStorage>,
     _: AuthenticatedUser,
     params: web::Path<AdminFormationWriteParams>,
     body: ValidatedJson<CourseBody>,
 ) -> Result<impl Responder, UpdateFormationError> {
-    let updated = trigger_update_formation(state, params.formation_id(), body.into_inner()).await?;
+    let updated = trigger_update_formation(
+        state,
+        storage.get_ref(),
+        params.formation_id(),
+        body.into_inner(),
+    )
+    .await?;
     Ok(HttpResponse::Ok().json(updated))
 }

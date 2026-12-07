@@ -104,8 +104,12 @@ search is `/api/v1/formations/search`, and its administration routes left `/api/
 they are `/api/v1/admin/elearning/{formations,stats,users}/…`, a scope mounted before Core's
 `/admin`. `elearning_api::ElearningModule` holds the module's state and its file storage
 (`S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PRESIGN_TTL_SECS`:
-required, the API refuses to start without them; it only signs URLs, the stacks use throwaway
-credentials). Its `AdminMiddleware` reads the state of the application, so
+required, the API refuses to start without them). Course files never transit through the API: an
+administrator gets a presigned `PUT` URL from `POST /api/v1/admin/elearning/uploads/` (pdf / video,
+type and size signed, key `formations/<type>/<uuid>/<name>`), the browser sends the file, and the
+formation names the key as the content's `upload_key` (the API checks the object exists with a
+`HEAD`). The stacks use throwaway credentials; the integration stack points the API at a fake S3
+(`s3mock`) so that the collection uploads and reads a real file. Its `AdminMiddleware` reads the state of the application, so
 `tests/routing_test.rs` gives one. A k6 module may export `readBudgets` for the reads that need a
 budget of their own.
 

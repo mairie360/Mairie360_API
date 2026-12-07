@@ -13,12 +13,19 @@ pub struct FileFields {
     pub is_required: bool,
     pub sort_order: i32,
     pub url: Option<String>,
+    /// Object key of the uploaded file of a new stored content (`pdf`, `video`).
+    pub file_key: Option<String>,
+    /// File name of that upload, shown to the agents.
+    pub file_name: Option<String>,
+    /// Size of that upload in bytes, read from the storage.
+    pub file_size_bytes: Option<u64>,
 }
 
 /// Inserts a file in a module (`file_id` `None`) or updates a file, moving it to `module_id`;
 /// `fetch_scalar` reads its id.
 ///
-/// `file_url` holds the URL of a `link`. A kept stored file (video, PDF...) keeps its object key:
+/// `file_url` holds the URL of a `link`, or the object key of a new uploaded file (with its name and
+/// size). A kept stored file (video, PDF...) keeps its object key:
 /// only its metadata change. A `link` turned into a `quiz` or `other` loses its URL. The name of
 /// a content without a stored file follows its title.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -67,10 +74,11 @@ impl ApiRequestDto for SaveFileQueryView {
             RETURNING ca.id \
          ), inserted AS ( \
             INSERT INTO course_attachments (module_id, file_name, title, description, file_type, \
-                file_url, duration_seconds, is_required, sort_order) \
-            SELECT $1, j->>'title', j->>'title', j->>'description', \
+                file_url, file_size_bytes, duration_seconds, is_required, sort_order) \
+            SELECT $1, COALESCE(j->>'file_name', j->>'title'), j->>'title', j->>'description', \
                 (j->>'file_type')::attachment_type, \
-                CASE WHEN j->>'file_type' = 'link' THEN j->>'url' END, \
+                CASE WHEN j->>'file_type' = 'link' THEN j->>'url' ELSE j->>'file_key' END, \
+                (j->>'file_size_bytes')::bigint, \
                 (j->>'duration_seconds')::int, (j->>'is_required')::boolean, \
                 (j->>'sort_order')::int \
             FROM input WHERE $2::int IS NULL \

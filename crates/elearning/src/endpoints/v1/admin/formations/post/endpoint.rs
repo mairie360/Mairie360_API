@@ -9,14 +9,28 @@ use mairie360_api_lib::state::AppState;
 use crate::database::admin::formations::create_course::view::CreateCourseQueryView;
 use crate::database::admin::formations::save_file::view::SaveFileQueryView;
 use crate::database::admin::formations::save_module::view::SaveModuleQueryView;
+use std::collections::HashMap;
+
 use crate::endpoints::v1::admin::formations::post::view::{CourseBody, CourseIdView};
+use crate::endpoints::v1::admin::uploads::check::{uploaded_sizes, UploadCheckError};
 use crate::endpoints::validation::{ValidatedJson, ValidationError};
 use crate::error::log_error;
+use crate::storage::FileStorage;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CreateFormationError {
     BadRequest(String),
     DatabaseError,
+    StorageError,
+}
+
+impl From<UploadCheckError> for CreateFormationError {
+    fn from(error: UploadCheckError) -> Self {
+        match error {
+            UploadCheckError::Missing(reason) => CreateFormationError::BadRequest(reason),
+            UploadCheckError::Storage => CreateFormationError::StorageError,
+        }
+    }
 }
 
 impl std::fmt::Display for CreateFormationError {
@@ -25,6 +39,9 @@ impl std::fmt::Display for CreateFormationError {
             CreateFormationError::BadRequest(reason) => write!(f, "{reason}"),
             CreateFormationError::DatabaseError => {
                 write!(f, "An error occurred while accessing the database.")
+            }
+            CreateFormationError::StorageError => {
+                write!(f, "An error occurred while accessing the file storage.")
             }
         }
     }
@@ -35,6 +52,7 @@ impl ResponseError for CreateFormationError {
         match self {
             CreateFormationError::BadRequest(_) => StatusCode::BAD_REQUEST,
             CreateFormationError::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
+            CreateFormationError::StorageError => StatusCode::BAD_GATEWAY,
         }
     }
 
@@ -56,11 +74,13 @@ fn position(index: usize) -> i32 {
 ///
 /// The error of the first query that fails; the caller drops the transaction.
 /// Saves the modules and files of `body` in order and returns the ids of the saved modules, new
-/// ones included: a course update keeps exactly these modules.
+/// ones included: a course update keeps exactly these modules. `sizes` holds the size of every new
+/// uploaded file, by key (see [`uploaded_sizes`]).
 pub async fn save_modules(
     tx: &mut SmartTransaction,
     formation_id: u64,
     body: &CourseBody,
+    sizes: &HashMap<String, u64>,
 ) -> Result<Vec<u64>, ApiLibError> {
     let mut saved = Vec::with_capacity(body.modules.len());
     for (m, module) in body.modules.iter().enumerate() {
@@ -72,11 +92,16 @@ pub async fn save_modules(
             ))
             .await?;
         for (f, file) in module.files.iter().enumerate() {
+            let mut fields = file.fields(position(f));
+            fields.file_size_bytes = fields
+                .file_key
+                .as_ref()
+                .and_then(|key| sizes.get(key).copied());
             let _: i32 = tx
                 .fetch_scalar(&SaveFileQueryView::new(
                     id_from_sql(module_id),
                     file.id,
-                    &file.fields(position(f)),
+                    &fields,
                 ))
                 .await?;
         }
@@ -87,6 +112,7 @@ pub async fn save_modules(
 
 async fn trigger_create_formation(
     state: web::Data<AppState>,
+    storage: &dyn FileStorage,
     body: CourseBody,
 ) -> Result<CourseIdView, CreateFormationError> {
     if let Some(field) = body.first_id_field() {
@@ -102,6 +128,8 @@ async fn trigger_create_formation(
         )
     };
 
+    // The uploaded files must have been sent before anything is written.
+    let sizes = uploaded_sizes(storage, &body).await?;
     // The course, its modules and their files are written together or not at all.
     let mut tx = state.get_smart_db().begin().await.map_err(db_error())?;
     let formation_id: i32 = tx
@@ -109,7 +137,7 @@ async fn trigger_create_formation(
         .await
         .map_err(db_error())?;
     let formation_id = id_from_sql(formation_id);
-    save_modules(&mut tx, formation_id, &body)
+    save_modules(&mut tx, formation_id, &body, &sizes)
         .await
         .map_err(db_error())?;
     tx.commit().await.map_err(db_error())?;
@@ -123,9 +151,12 @@ async fn trigger_create_formation(
     description = "Creates a formation with its modules and their contents, in one transaction: \
                    the order of the arrays gives the display order. Nobody is enrolled: see \
                    `POST /api/v1/admin/elearning/formations/{formation_id}/`.\n\n\
-                   Without file upload, a content can only be a `link` (its `url`, an absolute \
-                   `https://` URL, is required), a `quiz` or `other`; any other type answers \
-                   `400`, like an `id` in the body (ids only serve \
+                   A content is a `link` (its `url`, an absolute `https://` URL, is required), a \
+                   `quiz`, `other`, or an uploaded `pdf` / `video`: its `upload_key` is the key \
+                   `POST /api/v1/admin/elearning/uploads/` gave for that type, and the file must \
+                   have been sent (`400` otherwise, `502` when the storage cannot be read). A \
+                   `document` or an `audio` cannot be created and answers `400`, like an `id` in \
+                   the body (ids only serve \
                    `PATCH /api/v1/admin/elearning/formations/{formation_id}/`). Every field is validated \
                    before anything is written: a `400` names the first invalid field (e.g. \
                    `modules[0].files[1].url`).\n\n\
@@ -163,7 +194,7 @@ async fn trigger_create_formation(
         ),
         (
             status = 400,
-            description = "Malformed body or invalid field (named in the answer): empty or too long text, unknown `level` / `source` / `file_type`, invalid `deadline`, a new content of a stored-file type, a `link` without an absolute `https://` URL (`javascript:`, `data:`, `http:` and relative URLs are refused), a `url` on another type, or an `id`.",
+            description = "Malformed body or invalid field (named in the answer): empty or too long text, unknown `level` / `source` / `file_type`, invalid `deadline`, a new `document` / `audio`, a new `pdf` / `video` without a valid `upload_key` or whose file was not sent, an `upload_key` on another content, a `link` without an absolute `https://` URL (`javascript:`, `data:`, `http:` and relative URLs are refused), a `url` on another type, or an `id`.",
             body = String,
             content_type = "text/plain",
             example = json!("Invalid `modules[0].files[1].url`: must be an absolute https:// URL with a host")
@@ -190,6 +221,13 @@ async fn trigger_create_formation(
             example = json!("Too many requests, retry in 1 s.")
         ),
         (
+            status = 502,
+            description = "The file storage could not be read to check an uploaded file. Nothing is written.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("An error occurred while accessing the file storage.")
+        ),
+        (
             status = 500,
             description = "Database error. Nothing is written.",
             body = String,
@@ -205,9 +243,10 @@ async fn trigger_create_formation(
 #[post("/")]
 pub async fn create_formation(
     state: web::Data<AppState>,
+    storage: web::Data<dyn FileStorage>,
     _: AuthenticatedUser,
     body: ValidatedJson<CourseBody>,
 ) -> Result<impl Responder, CreateFormationError> {
-    let created = trigger_create_formation(state, body.into_inner()).await?;
+    let created = trigger_create_formation(state, storage.get_ref(), body.into_inner()).await?;
     Ok(HttpResponse::Created().json(created))
 }

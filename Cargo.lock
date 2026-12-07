@@ -1677,6 +1677,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "futures-util",
+ "http 1.4.0",
  "jsonwebtoken",
  "mairie360_api_lib",
  "once_cell",
@@ -1693,6 +1694,7 @@ dependencies = [
  "url",
  "utoipa",
  "utoipa-swagger-ui",
+ "uuid",
  "yaml_serde",
 ]
 
