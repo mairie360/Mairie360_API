@@ -47704,6 +47704,9 @@
                       "});",
                       "pm.test(\"Modules of the caller\", function () {",
                       "    pm.expect(pm.response.json().modules).to.include('admin');",
+                      "});",
+                      "pm.test(\"MAIR-1313 is_admin follows is_admin()\", function () {",
+                      "    pm.expect(pm.response.json().is_admin).to.eql(true);",
                       "});"
                     ]
                   }
@@ -51536,6 +51539,9 @@
                       "    pm.expect(me.job_title).to.eql(null);",
                       "    pm.expect(me.has_photo).to.eql(false);",
                       "    pm.expect(me.service).to.eql(null);",
+                      "});",
+                      "pm.test(\"MAIR-1313 a new agent is not an administrator\", function () {",
+                      "    pm.expect(pm.response.json().is_admin).to.eql(false);",
                       "});"
                     ]
                   }

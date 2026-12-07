@@ -6,6 +6,7 @@ use crate::email_change;
 use crate::endpoints::v1::user::me::get::view::GetMeResponseView;
 use actix_web::http::StatusCode;
 use actix_web::{get, web, HttpResponse, Responder, ResponseError};
+use mairie360_api_lib::database::query_views::IsAdminQueryView;
 use mairie360_api_lib::security::AuthenticatedUser;
 use mairie360_api_lib::state::AppState;
 
@@ -67,6 +68,16 @@ async fn trigger_get_me(
             GetMeError::DatabaseError
         })?;
 
+    // The same rule as the administration routes (`AdminMiddleware`): the system role on an active
+    // account, never the name of a custom role.
+    let is_admin: bool = smart_db
+        .fetch_scalar(&IsAdminQueryView::new(user_id))
+        .await
+        .map_err(|e| {
+            tracing::error!("Get user DB Error: {e}");
+            GetMeError::DatabaseError
+        })?;
+
     // A Redis failure only hides the pending change: the profile is still served.
     let pending_email = email_change::pending_email(state.get_redis(), user_id)
         .await
@@ -89,7 +100,8 @@ async fn trigger_get_me(
         groups,
         pending_email,
         details,
-    ))
+    )
+    .with_is_admin(is_admin))
 }
 
 #[utoipa::path(
@@ -116,6 +128,7 @@ async fn trigger_get_me(
                 "role": "agent",
                 "modules": ["dashboard", "projects", "calendar"],
                 "roles": ["agent"],
+                "is_admin": false,
                 "groups": [
                     { "id": 3, "owner_id": 2, "name": "Planning department", "description": "Building permit processing", "color": "teal", "project_count": 2 }
                 ],

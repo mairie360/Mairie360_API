@@ -43,6 +43,11 @@ pub struct GetMeResponseView {
     #[schema(example = json!(["agent"]))]
     #[deprecated(note = "read `role`, a user holds one role")]
     roles: Vec<String>,
+    /// Whether the user is an administrator of the platform, as the platform decides it on every
+    /// administration route: the system role `Admin`, on an active account. A custom role is never
+    /// one, whatever its name. Clients decide on this flag, never on the name of a role.
+    #[schema(example = false)]
+    is_admin: bool,
     /// Modules of the navigation the user's role opens, in the order of the navigation (MAIR-916):
     /// the fronts hide the others. Empty when the user has no role.
     #[schema(example = json!(["dashboard", "projects", "calendar"]))]
@@ -89,6 +94,7 @@ impl GetMeResponseView {
             pending_email,
             role: roles.first().cloned().unwrap_or_default(),
             roles,
+            is_admin: false,
             modules,
             groups,
             biography: details.biography,
@@ -137,6 +143,19 @@ impl GetMeResponseView {
     #[allow(deprecated)]
     pub fn roles(&self) -> &[String] {
         &self.roles
+    }
+
+    /// Sets [`Self::is_admin`].
+    #[must_use]
+    pub const fn with_is_admin(mut self, is_admin: bool) -> Self {
+        self.is_admin = is_admin;
+        self
+    }
+
+    /// Whether the user is an administrator of the platform (`is_admin()` in the database).
+    #[must_use]
+    pub const fn is_admin(&self) -> bool {
+        self.is_admin
     }
 
     /// Modules of the navigation the user's role opens (MAIR-916).
@@ -202,6 +221,7 @@ impl From<GetUserByIdQueryResultView> for GetMeResponseView {
             pending_email: None,
             role: String::new(),
             roles: Vec::new(),
+            is_admin: false,
             modules: Vec::new(),
             groups: Vec::new(),
             biography: None,
