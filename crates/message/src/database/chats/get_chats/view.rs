@@ -4,8 +4,8 @@ use crate::database::ids::{id_from_sql, id_to_sql};
 use mairie360_api_lib::database::db_interface::{ApiRequestDto, QueryParam};
 
 /// Chats of `user_id` with their displayed name (the title of a group chat, the other participant's
-/// full name for a direct chat), kind, contact of a direct chat, member count and unread counter,
-/// newest first. Optionally filtered by a search term, and by a `last_activity_at` cursor.
+/// full name for a direct chat), kind, contact of a direct chat, member count, unread counter and
+/// latest message, newest first. Optionally filtered by a search term, and by a `last_activity_at` cursor.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GetChatsQueryView {
     params: Vec<QueryParam>,
@@ -123,9 +123,18 @@ impl ApiRequestDto for GetChatsQueryView {
                     WHERE m.conversation_id = c.id AND m.is_excluded = FALSE
                 ) END AS member_count,
                 COALESCE(uc.unread_count, 0) AS unread_count,
-                c.last_activity_at
+                c.last_activity_at,
+                last_message.content AS last_message,
+                last_message.created_at AS last_message_at
             FROM conversations c
             INNER JOIN conversation_members cm ON c.id = cm.conversation_id
+            LEFT JOIN LATERAL (
+                SELECT left(lm.content, 200) AS content, lm.created_at
+                FROM messages lm
+                WHERE lm.conversation_id = c.id AND lm.deleted_at IS NULL AND lm.kind = 'user'
+                ORDER BY lm.created_at DESC, lm.id DESC
+                LIMIT 1
+            ) last_message ON TRUE
             LEFT JOIN unread_counters uc
                 ON c.id = uc.conversation_id AND uc.user_id = cm.user_id
             LEFT JOIN users contact ON c.kind = 'direct' AND contact.id = (
@@ -183,4 +192,11 @@ pub struct GetChatsQueryResultView {
     pub unread_count: i32,
     /// Creation of the chat or last change of one of its messages (posted, edited, deleted).
     pub last_activity_at: chrono::DateTime<chrono::Utc>,
+    /// Start (200 characters) of the latest message written by a member that is not deleted (system notes,
+    /// which have no text, are skipped), `None` for a chat without one.
+    #[serde(default)]
+    pub last_message: Option<String>,
+    /// Sending date of that message.
+    #[serde(default)]
+    pub last_message_at: Option<chrono::DateTime<chrono::Utc>>,
 }
