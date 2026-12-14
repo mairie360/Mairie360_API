@@ -22,6 +22,7 @@ tokio = { version = "1.46.0", features = ["full"] }
 tracing = "0.1.44"
 
 [dev-dependencies]
+serial_test = "4.0.0"
 # Captures the request log of actix's `Logger` in the request_log tests.
 log = "0.4"
 mairie360_api_lib = { version = "7.0.0", features = ["test-utils"] }
