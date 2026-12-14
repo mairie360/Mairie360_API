@@ -76,7 +76,7 @@ pub fn jwt_for(user_id: u64) -> String {
 }
 
 /// The environment of a deployed API after MAIR-680: Core's public key, no `JWT_SECRET`.
-fn set_jwt_env() {
+pub fn set_jwt_env() {
     static JWT_ENV: Once = Once::new();
     JWT_ENV.call_once(|| {
         std::env::set_var("JWT_PUBLIC_KEY", TEST_JWT_PUBLIC_KEY);
