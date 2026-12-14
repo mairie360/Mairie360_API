@@ -202,7 +202,7 @@ impl Drop for Scratch {
 /// Runs `security_test.sh` with a stub `docker` on the PATH that logs each call with the module
 /// it was made for and makes `wait` exit with `wait_exit` for `failing_module`.
 fn security_run(test_modules: &str, failing_module: &str, wait_exit: u8) -> (Output, String) {
-    let scratch = Scratch(std::env::temp_dir().join(format!(
+    let scratch = Scratch(std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "mair-1406-{}-{test_modules}-{failing_module}",
         std::process::id()
     )));
