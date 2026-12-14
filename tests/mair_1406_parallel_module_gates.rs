@@ -274,12 +274,15 @@ fn mair_1406_test_modules_runs_exactly_that_module() {
     assert!(output.status.success(), "{output:?}\n{calls}");
     assert_eq!(started(&calls), ["project", "calendar"], "{calls}");
 
-    let (output, calls) = security_run("bogus", "", 0);
-    assert!(!output.status.success(), "{output:?}");
-    assert!(
-        calls.is_empty(),
-        "an unknown module started docker: {calls}"
-    );
+    // `all` does not hide an unknown name, whatever the order.
+    for requested in ["bogus", "all bogus", "bogus all", "all,bogus"] {
+        let (output, calls) = security_run(requested, "", 0);
+        assert!(!output.status.success(), "{requested}: {output:?}");
+        assert!(
+            calls.is_empty(),
+            "{requested}: an unknown module started docker: {calls}"
+        );
+    }
 }
 
 #[test]
