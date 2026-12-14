@@ -26,6 +26,7 @@ utoipa = { version = "6", features = ["actix_extras", "yaml"] }
 utoipa-swagger-ui = { version = "10", features = ["actix-web"] }
 
 [dev-dependencies]
+serial_test = "4.0.0"
 mairie360_api_lib = { version = "7.0.0", features = ["test-utils"] }
 testcontainers = "0.28"
 url = "2.5"
