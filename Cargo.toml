@@ -35,6 +35,8 @@ log = "0.4"
 mairie360_api_lib = { version = "7.0.0", features = ["test-utils"] }
 jsonwebtoken = "12"
 url = "2.5"
+# Parses the connection URL the way the pool does (`tests/pg_url_test.rs`).
+sqlx = { version = "0.9", default-features = false, features = ["postgres"] }
 # Feeds the in-memory span exporter of `tests/telemetry_test.rs`.
 tracing-subscriber = "0.3.23"
 

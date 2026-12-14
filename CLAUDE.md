@@ -138,18 +138,25 @@ application; it starts no background task. Every route of the module is behind t
 maps each module (`server` for the probes and the global search, `core`, `project`, `calendar`,
 `message`, `elearning`) to its path prefixes, the longest prefix winning.
 
-- `security_test.sh` loops over the modules (`SECURITY_MODULES` narrows the list): a fresh stack
+- `tests/modules.json` is the only list of modules: `scripts/modules.sh` (sourced by both scripts)
+  reads its keys in file order and picks the modules of a run: `TEST_MODULES` (commas or spaces,
+  `all` = every module), else the script's own `SECURITY_MODULES` / `PERF_MODULES` (kept for local
+  use), else every module; an unknown name fails before anything is built.
+  `scripts/test-modules.sh <zap|k6>` prints the same list, one per line (MAIR-1406): the staging
+  promotion of mairie360/CICD runs one ZAP and one k6 job per module with `TEST_MODULES=<module>`.
+- `security_test.sh` loops over the modules: a fresh stack (`down -v` before and after)
   per module and a ZAP scan of the contract narrowed to it (`tests/zap/scan_module.sh` and
   `module_spec.py`, mounted in the ZAP container; the coverage hook reads the same narrowed file).
-- `performance_test.sh` loops the same way (`PERF_MODULES`): a fresh stack seeded with
+- `performance_test.sh` loops the same way: a fresh stack seeded with
   `init-test.sql` and `init-perf/<module>.sql`, then k6 with `K6_MODULE=<module>`, which keeps the
   handlers, fixtures and scenarios of that module and checks the coverage against its operations.
   Without `K6_MODULE` k6 runs every module together (stress runs by hand).
 - A script fails when one module fails, and names the failed modules at the end.
 - `tests/mair_1233_module_runs.rs` checks that every path of the contract belongs to one module,
-  that each module has its seed and its place in both scripts, and that a k6 file only handles
-  routes of its module. Adding a module: a line in `tests/modules.json`, `init-perf/<module>.sql`,
-  `k6/<module>.js` and the two default lists.
+  that each module has its seed, and that a k6 file only handles routes of its module;
+  `tests/mair_1406_parallel_module_gates.rs` checks the list of `test-modules.sh`, the selection
+  and, with a stub `docker`, that `TEST_MODULES=<module>` starts exactly that module. Adding a
+  module: a line in `tests/modules.json`, `init-perf/<module>.sql` and `k6/<module>.js`.
 
 **Rate limiting** (`src/rate_limit.rs`): there is no budget shared by every route. A caller (the
 user, or the address of an anonymous caller) has one budget **per route**, a route being a method

@@ -2950,6 +2950,7 @@ dependencies = [
  "project_api",
  "serde",
  "serde_json",
+ "sqlx",
  "tokio",
  "tracing",
  "tracing-subscriber",
