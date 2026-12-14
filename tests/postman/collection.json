@@ -33067,7 +33067,7 @@
                 },
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{tf_email}}\",\n  \"password\": \"{{test_user_password}}\",\n  \"device_info\": \"newman\"\n}",
+                  "raw": "{\n  \"email\": \"{{tf_email}}\",\n  \"password\": \"{{test_user_new_password}}\",\n  \"device_info\": \"newman\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -33340,7 +33340,7 @@
                 },
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"password\": \"{{test_user_password}}\",\n  \"code\": \"{{tf_code}}\"\n}",
+                  "raw": "{\n  \"password\": \"{{test_user_new_password}}\",\n  \"code\": \"{{tf_code}}\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
