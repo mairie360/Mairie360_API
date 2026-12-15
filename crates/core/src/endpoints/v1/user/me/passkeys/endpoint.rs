@@ -9,12 +9,14 @@ use crate::database::passkeys::{
     ListPasskeySecretsQueryView, ListPasskeysQueryView, PasskeyRecord, PasskeySecretRecord,
     RenamePasskeyQueryView, UserContactQueryView, UserContactRecord,
 };
+use crate::database::second_factor::FactorPredatesSessionQueryView;
 use crate::emails::{AccountEmails, PasskeyChange};
 use crate::endpoints::db_error::{self, DbFailure};
 use crate::endpoints::validation::ValidatedJson;
 use crate::passkeys::{self, Passkeys};
 use crate::rate_limit::{too_many_requests_response, user_key, RateLimits};
 use crate::second_factor::SecretCipher;
+use crate::session_jwt::current_session_id;
 use crate::two_factor;
 use actix_web::http::StatusCode;
 use actix_web::{
@@ -111,12 +113,18 @@ pub(crate) fn spend_budget(limits: Option<&RateLimits>, user_id: u64) -> Result<
 /// Checks the proof that the agent at the keyboard owns the account before a passkey is added: the
 /// current password (checked by the authentication API, spending the per-user password budget) or a
 /// second-factor code under the instance policy. A session JWT alone is never enough.
+///
+/// A code only counts when its factor was confirmed before the caller's session started
+/// (`session_id`, the `sid` of the JWT): on an account without a factor, the session alone can enrol
+/// one, and its codes would then prove nothing the session did not. A token without `sid` can only
+/// prove with the password.
 async fn reverify(
     state: &AppState,
     checker: &PasswordCheck,
     limits: Option<&RateLimits>,
     secrets: Option<&SecretCipher>,
     user_id: u64,
+    session_id: Option<uuid::Uuid>,
     proof: Reverification<'_>,
 ) -> Result<(), PasskeyError> {
     match proof {
@@ -141,6 +149,16 @@ async fn reverify(
         }
         Reverification::Code(code) => {
             let cipher = secrets.ok_or(PasskeyError::ReverificationUnavailable)?;
+            // Checked before the code, so that a refused proof spends no time step.
+            let session_id = session_id.ok_or(PasskeyError::ReverificationFailed)?;
+            let predates: bool = state
+                .get_smart_db()
+                .fetch_scalar(&FactorPredatesSessionQueryView::new(user_id, session_id))
+                .await
+                .map_err(|e| db_failure("passkey re-verification factor age", &e))?;
+            if !predates {
+                return Err(PasskeyError::ReverificationFailed);
+            }
             let policy = two_factor::load_policy(state.get_smart_db())
                 .await
                 .map_err(|e| db_failure("passkey re-verification policy", &e))?;
@@ -299,7 +317,10 @@ pub async fn list_my_passkeys(
                    keyboard owns the account, the current password (`current_password`) or a \
                    second-factor code (`code`: TOTP, or an unused backup code when the policy \
                    accepts them). The session JWT alone never adds a passkey, even right after a \
-                   sign-in. A wrong proof answers `422` and starts nothing.\n\n\
+                   sign-in. A code only counts when its second factor was enabled before the \
+                   current session started: a factor enrolled during the session proves nothing \
+                   more than the session, so the agent gives the password instead (or signs in \
+                   again). A wrong proof answers `422` and starts nothing.\n\n\
                    Rate limited per user, like the second-factor codes; a password check also \
                    spends the per-user password budget.",
     request_body(
@@ -347,7 +368,7 @@ pub async fn list_my_passkeys(
         ),
         (
             status = 422,
-            description = "The current password or the second-factor code is wrong (also when the account has no second factor, or when the code was already spent). Distinct from `403` so that the screen can ask for the proof again instead of saying passkeys are refused.",
+            description = "The current password or the second-factor code is wrong (also when the account has no second factor, when that factor was enabled during the current session, or when the code was already spent). Distinct from `403` so that the screen can ask for the proof again instead of saying passkeys are refused.",
             body = String,
             content_type = "text/plain",
             example = json!("The current password or the code is incorrect.")
@@ -380,6 +401,7 @@ pub async fn list_my_passkeys(
 )]
 #[post("/passkeys/options/")]
 pub async fn passkey_register_options(
+    request: HttpRequest,
     state: web::Data<AppState>,
     auth_user: AuthenticatedUser,
     body: ValidatedJson<PasskeyReverificationView>,
@@ -398,6 +420,7 @@ pub async fn passkey_register_options(
         limits,
         secrets.as_ref().map(web::Data::get_ref),
         auth_user.id,
+        current_session_id(&request),
         proof,
     )
     .await?;

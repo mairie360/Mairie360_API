@@ -670,7 +670,8 @@ async fn mair_1286_a_totp_code_starts_the_registration_once() {
     let env = env().await;
     let app = init_app!(env.state, env.passkeys);
     let (id, _) = create_account(&env.raw).await;
-    let auth = bearer(u64::try_from(id).unwrap()).await;
+    let user_id = u64::try_from(id).unwrap();
+    let auth = bearer(user_id).await;
 
     let (status, _, setup) = json_of!(
         app,
@@ -692,12 +693,24 @@ async fn mair_1286_a_totp_code_starts_the_registration_once() {
     );
     assert_eq!(status, StatusCode::OK, "{confirmed}");
 
+    // MAIR-1286: the factor was enrolled during this very session, which a session JWT alone can
+    // do on an account without one, so its code proves nothing more than the session. Refused
+    // before the code is checked: its step is not spent.
     let code = json!({ "code": code_for_step(&secret, step_at(now_unix()) + 1) });
     let (status, _, body) = json_of!(app, post(OPTIONS, &code).insert_header(auth.clone()));
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    // A token without session cannot tell when the factor was enrolled: password only.
+    let unbound = mairie360_api_lib::test_setup::http_setup::authorization(user_id);
+    let (status, _, body) = json_of!(app, post(OPTIONS, &code).insert_header(unbound));
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // A session opened after the factor was enabled accepts its code, once.
+    let later = bearer(user_id).await;
+    let (status, _, body) = json_of!(app, post(OPTIONS, &code).insert_header(later.clone()));
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["options"]["publicKey"]["challenge"].is_string());
 
     // The step is spent: the same code does not prove anything a second time.
-    let (status, _, _) = json_of!(app, post(OPTIONS, &code).insert_header(auth));
+    let (status, _, _) = json_of!(app, post(OPTIONS, &code).insert_header(later));
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
