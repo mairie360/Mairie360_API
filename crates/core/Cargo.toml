@@ -44,7 +44,7 @@ webauthn-rs = { version = "0.6.3", features = ["danger-allow-state-serialisation
 [dev-dependencies]
 mairie360_api_lib = { version = "7.2.3", features = ["test-utils"] }
 redis = "1.0.3"
-testcontainers = "0.28.0"
+testcontainers = "0.29.0"
 serial_test = "4.0.0"
 yaml_serde = "0.10"
 url = "2.5"
