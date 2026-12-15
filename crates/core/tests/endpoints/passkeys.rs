@@ -627,7 +627,9 @@ async fn mair_1286_a_session_jwt_alone_never_starts_a_passkey_registration() {
             .uri(OPTIONS)
             .insert_header(auth.clone())
     );
-    assert_eq!(status, StatusCode::BAD_REQUEST, "no body at all");
+    // No body and no `Content-Type`: refused before the handler (`400` up to actix-web 4.20,
+    // `415` since 4.22); either way nothing is started.
+    assert!(status.is_client_error(), "no body at all: {status}");
 
     // No ceremony was started by a refused proof: an answer registers nothing.
     let (status, _, _) = json_of!(

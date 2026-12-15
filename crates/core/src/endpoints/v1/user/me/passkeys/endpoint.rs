@@ -400,6 +400,8 @@ pub async fn list_my_passkeys(
     security(("jwt" = []))
 )]
 #[post("/passkeys/options/")]
+// One actix extractor per argument; the request gives the `sid` of the JWT (MAIR-1286).
+#[allow(clippy::too_many_arguments, clippy::future_not_send)]
 pub async fn passkey_register_options(
     request: HttpRequest,
     state: web::Data<AppState>,
