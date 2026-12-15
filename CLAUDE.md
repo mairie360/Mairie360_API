@@ -48,7 +48,13 @@ pool and Redis.
 this API (`tests/mair_1239_authentication_split.rs`). Both services work on the same Postgres
 database (each under its own role) and the same Redis, with the same key prefix (none in the
 stacks): the tokens one writes are read by the other (invitation and e-mail change tokens written
-here, session state and revocation list written by both).
+here, session state and revocation list written by both). A batch of revoked sessions is published
+through the lib's `jwt_manager::publish_revoked_sessions` (`core_api::session_revocation::publish_revoked_sessions`,
+MAIR-1292): each write is retried before a `[CRITICAL]` log. A single session (logout, report) goes
+through `publish_revoked_session`, one `mark_session_revoked` write without retry. When a revocation
+never reaches Redis, a state the lib cached after reading Postgres is refused within 60 s, but the
+active state written at sign-in or refresh (`publish_session_state`) stays accepted until its TTL,
+up to 15 minutes.
 
 - **What stays here**: the accounts and their administration, the other `/sessions/*` routes (list,
   history, logout by JWT, revoke, report), the account security routes (`/user/me/2fa/*`,
@@ -59,8 +65,11 @@ here, session state and revocation list written by both).
   check itself (no grant on the hash). `core_api::auth_client::PasswordCheck` calls
   `POST {AUTH_API_URL}/internal/v1/passwords/verify` with the header
   `X-Internal-Token: {INTERNAL_API_TOKEN}` for `POST /user/me/password`, the e-mail change of
-  `PATCH /user/me/` and `POST /user/me/2fa/disable/`. An authentication API that does not answer
-  is never read as a right password.
+  `PATCH /user/me/`, `POST /user/me/2fa/disable/` and the passkey registration
+  `POST /user/me/passkeys/options/` (MAIR-1286: its body carries exactly one proof, `current_password`
+  or a second-factor `code` checked here under the policy; `400` without, `422` when wrong (`403` stays the policy refusal), `503`
+  when the password cannot be checked, so a session JWT alone never adds a passkey). An
+  authentication API that does not answer is never read as a right password.
 - **Configuration**: `AUTH_API_URL` (base URL of the authentication API inside the cluster) and
   `INTERNAL_API_TOKEN` (the service secret both hold, at least 32 characters) are **required**:
   `CoreModule::start()` refuses to start without them. This API holds no `JWT_PRIVATE_KEY` and
