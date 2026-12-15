@@ -306,3 +306,41 @@ user_view!(
         SELECT email FROM users WHERE id = $1 AND NOT COALESCE(is_archived, FALSE)\
     ) t"
 );
+
+/// Whether the active second factor of the account was confirmed before the session started.
+///
+/// Read with `fetch_scalar::<bool>`. A code proves more than the session only when its factor
+/// predates the session: a factor enrolled during the session (which a session JWT alone can do on
+/// an account without one) proves nothing the session did not already prove (MAIR-1286). `false`
+/// for an unknown session, another account's session or no confirmed factor.
+#[derive(serde::Deserialize)]
+pub struct FactorPredatesSessionQueryView {
+    params: Vec<QueryParam>,
+}
+
+impl FactorPredatesSessionQueryView {
+    #[must_use]
+    pub fn new(user_id: u64, session_id: uuid::Uuid) -> Self {
+        Self {
+            params: vec![
+                QueryParam::I32(id_to_sql(user_id)),
+                QueryParam::Uuid(session_id),
+            ],
+        }
+    }
+}
+
+impl ApiRequestDto for FactorPredatesSessionQueryView {
+    fn query_sql(&self) -> &'static str {
+        "SELECT EXISTS (\
+            SELECT 1 FROM user_totp t \
+            JOIN sessions s ON s.id = $2 AND s.user_id = $1 \
+            WHERE t.user_id = $1 AND t.confirmed_at IS NOT NULL \
+            AND s.created_at IS NOT NULL AND t.confirmed_at < s.created_at\
+        )"
+    }
+
+    fn query_params(&self) -> &[QueryParam] {
+        &self.params
+    }
+}

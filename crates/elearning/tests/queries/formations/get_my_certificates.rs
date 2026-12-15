@@ -28,7 +28,7 @@ async fn test_get_my_certificates_lists_the_formations_completed_in_the_year() {
     let year = chrono::Utc::now().year();
 
     let rows: Vec<CompletedFormationRow> = db
-        .fetch_all(&GetMyCertificatesQueryView::new(user as u64, year))
+        .fetch_all(&GetMyCertificatesQueryView::new(user as u64, year, 201))
         .await
         .expect("query failed");
     let titles: Vec<&str> = rows.iter().map(CompletedFormationRow::title).collect();
@@ -37,7 +37,7 @@ async fn test_get_my_certificates_lists_the_formations_completed_in_the_year() {
     assert_eq!(rows[0].first_name(), "Agent");
 
     let rows: Vec<CompletedFormationRow> = db
-        .fetch_all(&GetMyCertificatesQueryView::new(user as u64, 2001))
+        .fetch_all(&GetMyCertificatesQueryView::new(user as u64, 2001, 201))
         .await
         .expect("query failed");
     assert!(rows.is_empty());
@@ -67,4 +67,19 @@ async fn second_module_id(fx: &mairie360_api_lib::smart_db::SmartDatabase, cours
     })
     .await
     .expect("second module")
+}
+
+#[tokio::test]
+async fn mair_1339_the_yearly_attestations_read_at_most_the_limit() {
+    let db = get_smart_db().await;
+    let fx = fixture_db().await;
+    let user = create_user(&fx).await;
+    crate::queries::fixtures::complete_many(&fx, user, 5, "Plafond").await;
+    let year = chrono::Utc::now().year();
+
+    let rows: Vec<CompletedFormationRow> = db
+        .fetch_all(&GetMyCertificatesQueryView::new(user as u64, year, 3))
+        .await
+        .expect("query failed");
+    assert_eq!(rows.len(), 3);
 }

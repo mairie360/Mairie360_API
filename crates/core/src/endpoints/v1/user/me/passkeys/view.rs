@@ -134,7 +134,8 @@ pub struct PasskeyReverificationView {
     /// Current password of the account.
     #[schema(max_length = 255, example = "your-current-password")]
     current_password: Option<String>,
-    /// Current code of the authenticator app (6 digits) or an unused backup code.
+    /// Current code of the authenticator app (6 digits) or an unused backup code, of a second factor
+    /// enabled before the current session started.
     #[schema(max_length = 32, example = "123456")]
     code: Option<String>,
 }

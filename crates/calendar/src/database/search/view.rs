@@ -58,18 +58,46 @@ impl GlobalSearchQueryView {
 }
 
 impl ApiRequestDto for GlobalSearchQueryView {
+    /// The answer is the `$3` events the caller sees whose name contains `$2`, the names starting with it first, then
+    /// the newest first (`ORDER BY prefix DESC, start_date DESC, id DESC`).
+    ///
+    /// Sorting every match before the `LIMIT` reads the whole table when the term is frequent (the first letters of a
+    /// search as you type, or the k6 term that matches the 50 000 seeded events): about 100 ms of CPU per search, which
+    /// saturated Postgres in the staging k6 gate (MAIR-1391). So the newest 1 000 events are tried first, through
+    /// `idx_events_dates`: when `$3` of them start with the term, they are the answer, since any other match is older
+    /// and ranks no higher. Otherwise the full query runs, with the trigram index of `name`. Membership is a hashed
+    /// `IN` in the window (one lookup of the caller's events), an `EXISTS` in the full query.
     fn query_sql(&self) -> &'static str {
-        "SELECT jsonb_build_object( \
-            'kind', 'event', 'id', e.id, 'title', e.name, \
-            'excerpt', NULLIF(left(btrim(COALESCE(e.description, '')), 120), ''), \
+        "WITH recent AS MATERIALIZED ( \
+            SELECT w.id, w.name, w.description, w.start_date \
+            FROM (SELECT e.id, e.name, e.description, e.start_date, e.visibility, e.owner_id \
+                  FROM events e ORDER BY e.start_date DESC, e.id DESC LIMIT 1000) w \
+            WHERE w.name ILIKE $2 || '%' \
+              AND (w.visibility = 'public' OR w.owner_id = $1 \
+                   OR w.id IN (SELECT em.event_id FROM event_members em WHERE em.user_id = $1)) \
+            ORDER BY w.start_date DESC, w.id DESC \
+            LIMIT $3), \
+         enough AS (SELECT count(*) >= $3 AS yes FROM recent) \
+         SELECT jsonb_build_object( \
+            'kind', 'event', 'id', s.id, 'title', s.name, \
+            'excerpt', NULLIF(left(btrim(COALESCE(s.description, '')), 120), ''), \
             'parent_id', NULL, \
-            'updated_at', to_char(e.start_date AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
-         FROM events e \
-         WHERE e.name ILIKE '%' || $2 || '%' \
-           AND (e.visibility = 'public' OR e.owner_id = $1 \
-                OR EXISTS (SELECT 1 FROM event_members em \
-                           WHERE em.event_id = e.id AND em.user_id = $1)) \
-         ORDER BY (e.name ILIKE $2 || '%') DESC, e.start_date DESC, e.id DESC \
+            'updated_at', to_char(s.start_date AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
+         FROM ( \
+            SELECT true AS prefix, r.start_date, r.id, r.name, r.description \
+            FROM recent r WHERE (SELECT yes FROM enough) \
+            UNION ALL \
+            (SELECT e.name ILIKE $2 || '%', e.start_date, e.id, e.name, e.description \
+             FROM events e \
+             WHERE NOT (SELECT yes FROM enough) \
+               AND e.name ILIKE '%' || $2 || '%' \
+               AND (e.visibility = 'public' OR e.owner_id = $1 \
+                    OR EXISTS (SELECT 1 FROM event_members em \
+                               WHERE em.event_id = e.id AND em.user_id = $1)) \
+             ORDER BY (e.name ILIKE $2 || '%') DESC, e.start_date DESC, e.id DESC \
+             LIMIT $3) \
+         ) s \
+         ORDER BY s.prefix DESC, s.start_date DESC, s.id DESC \
          LIMIT $3"
     }
 

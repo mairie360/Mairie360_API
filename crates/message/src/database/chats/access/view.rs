@@ -6,7 +6,7 @@ use mairie360_api_lib::database::db_interface::{ApiRequestDto, QueryParam};
 /// What the caller may do on a chat: whether it exists, whether it is a direct chat, whether the
 /// caller is one of its (not excluded) members, whether the caller created it
 /// (`conversations.created_by`) and whether the caller is an administrator (who may read and
-/// moderate any chat).
+/// moderate any group chat, never a direct chat they are not in).
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct ChatAccess {
     pub chat_exists: bool,
