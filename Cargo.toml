@@ -53,7 +53,8 @@ opt-level = 3
 opt-level = 3
 # Smaller and faster binary: cross-crate inlining (thin LTO, close to fat LTO for a fraction of the build time), one
 # codegen unit, no symbols (fewer code pages resident in memory, lighter image). `panic` stays `unwind` on purpose:
-# actix catches the panic of a handler and answers 500, `abort` would stop the whole process.
+# a panicking handler unwinds its worker thread and actix-server starts a new worker, `abort` would stop the whole
+# process.
 lto = "thin"
 codegen-units = 1
 strip = true

@@ -2,8 +2,10 @@
 
 const MANIFEST: &str = include_str!("../Cargo.toml");
 
-fn release_profile() -> Vec<&'static str> {
-    MANIFEST
+/// The settings of `[profile.release]`, whatever the line endings of the checkout.
+fn release_profile() -> Vec<String> {
+    let manifest = MANIFEST.replace("\r\n", "\n");
+    manifest
         .split("\n[profile.release]\n")
         .nth(1)
         .expect("Cargo.toml has a [profile.release] section")
@@ -13,6 +15,7 @@ fn release_profile() -> Vec<&'static str> {
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
         .collect()
 }
 
@@ -26,7 +29,7 @@ fn mair_1342_the_release_profile_enables_lto_one_codegen_unit_and_strip() {
         "strip = true",
     ] {
         assert!(
-            profile.contains(&setting),
+            profile.iter().any(|line| line == setting),
             "{setting} missing from {profile:?}"
         );
     }
@@ -38,6 +41,6 @@ fn mair_1342_a_panicking_handler_does_not_abort_the_process() {
         !release_profile()
             .iter()
             .any(|line| line.starts_with("panic")),
-        "actix answers 500 to a panicking handler only with panic = unwind"
+        "with panic = abort a panicking handler would stop the process instead of its worker"
     );
 }
