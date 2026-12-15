@@ -377,6 +377,19 @@ be built on an unreachable database (`tests/health_test.rs::startup_refuses_an_u
   `tx.commit().await?`. An early `?` drops `tx` and rolls back what already ran; never compensate by hand with a
   `DELETE` whose error is ignored. A single CTE statement is fine too. `tests/transaction_test.rs` is the example.
 
+## Skeleton served by the lib (MAIR-1245)
+
+The template code this API shared with the authentication API now lives in `mairie360_api_lib`;
+the modules keep thin re-exports so that call sites and tests do not change. In the server:
+`endpoints::headers::default_headers` (lib `headers`, also re-exported by every `crates/<module>`),
+`database::pg_url::build_pg_url` (the API keeps `api_pg_url` and its `SESSION_OPTIONS`),
+`database::ping::PingQueryView`, `request_log::request_logger` and the whole of
+`endpoints::validation`. In `crates/core` (the copies it shared with Auth_API): `endpoints::db_error`
+(lib `database::db_failure`), `database::ids`, `passwords`, `client_ip`, `endpoints::ready`'s
+`PingQueryView` and the generic part of `endpoints::validation`. A change to one of them goes to
+API_lib. The server's own `endpoints::db_error::classify_db_error` and the other modules'
+`validation.rs` still differ from the lib and stay local.
+
 ## Logs and observability (MAIR-503)
 
 Logs and traces come from `mairie360_api_lib::logging::telemetry` (feature `otel`), shared by every API: `main.rs`

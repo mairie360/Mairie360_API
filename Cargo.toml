@@ -51,3 +51,10 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
+
+# TEMPORARY (MAIR-1245): replace by the released version once API_lib is published. The shared
+# skeleton (headers, db_failure, client_ip, passwords, INT8 ids, PingQueryView) is on this branch of
+# API_lib, for every crate of the workspace; drop this section and require the released 7.x that
+# carries it.
+[patch.crates-io]
+mairie360_api_lib = { git = "https://github.com/mairie360/API_lib", branch = "claude/awesome-bell-g6nd9g" }
