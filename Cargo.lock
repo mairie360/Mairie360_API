@@ -1101,7 +1101,6 @@ dependencies = [
  "data-encoding",
  "futures-util",
  "hmac 0.13.0",
- "ipnet",
  "jsonwebtoken",
  "lettre",
  "mairie360_api_lib",
