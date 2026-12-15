@@ -19,10 +19,16 @@ type Seen = Arc<Mutex<Vec<(Option<String>, serde_json::Value)>>>;
 /// Starts a server whose `POST /internal/v1/passwords/verify` records the call and answers
 /// `status` with `body`. Returns its base URL.
 async fn fake_auth_api(status: u16, body: &'static str, seen: Seen) -> String {
+    fake_route("/internal/v1/passwords/verify", status, body, seen).await
+}
+
+/// Starts a server whose `POST <path>` records the call and answers `status` with `body`.
+/// Returns its base URL.
+async fn fake_route(path: &'static str, status: u16, body: &'static str, seen: Seen) -> String {
     let server = HttpServer::new(move || {
         let seen = seen.clone();
         App::new().route(
-            "/internal/v1/passwords/verify",
+            path,
             web::post().to(move |request: HttpRequest, payload: web::Bytes| {
                 let seen = seen.clone();
                 async move {
@@ -164,5 +170,67 @@ fn set_env(name: &str, value: Option<&str>) {
     match value {
         Some(value) => std::env::set_var(name, value),
         None => std::env::remove_var(name),
+    }
+}
+
+/// Starts a server standing for the history route (MAIR-1418) and asks it about a password.
+async fn reused_answer(status: u16, body: &'static str) -> Result<bool, PasswordCheckError> {
+    let url = fake_route(
+        "/internal/v1/passwords/reused",
+        status,
+        body,
+        Seen::default(),
+    )
+    .await;
+    PasswordCheck::for_auth_api(&url, TOKEN.to_string())
+        .unwrap()
+        .is_password_reused(7, "N3w-secret-password")
+        .await
+}
+
+#[actix_web::test]
+async fn mair_1418_the_reuse_check_presents_the_service_secret_and_reads_the_result() {
+    let seen = Seen::default();
+    let url = fake_route(
+        "/internal/v1/passwords/reused",
+        200,
+        r#"{"reused":true}"#,
+        seen.clone(),
+    )
+    .await;
+    let check = PasswordCheck::for_auth_api(&format!("{url}/"), TOKEN.to_string()).unwrap();
+
+    assert_eq!(
+        check.is_password_reused(7, "N3w-secret-password").await,
+        Ok(true)
+    );
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0.as_deref(), Some(TOKEN));
+    assert_eq!(
+        calls[0].1,
+        serde_json::json!({"user_id": 7, "password": "N3w-secret-password"})
+    );
+    drop(calls);
+    assert_eq!(reused_answer(200, r#"{"reused":false}"#).await, Ok(false));
+}
+
+#[actix_web::test]
+async fn mair_1418_an_unanswered_reuse_check_is_never_read_as_not_reused() {
+    // An unknown account, a malformed body, a refused secret, a failing service, an older
+    // authentication API without the route, a body that is not the contract.
+    for (status, body) in [
+        (404, r#"{"error":"not_found"}"#),
+        (400, r#"{"error":"bad_request"}"#),
+        (401, r#"{"error":"unauthorized"}"#),
+        (500, r#"{"error":"internal"}"#),
+        (200, r#"{"valid":false}"#),
+        (200, "not json"),
+    ] {
+        let result = reused_answer(status, body).await;
+        assert!(
+            matches!(result, Err(PasswordCheckError::Unavailable(_))),
+            "{status} {body:?} gave {result:?}"
+        );
     }
 }

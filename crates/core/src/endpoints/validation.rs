@@ -400,7 +400,12 @@ mod tests {
             Ok(PhoneChange::Set(_))
         ));
         assert!(check_phone_change("phone", None, Some("FR")).is_err());
-        assert!(check_phone_change("phone", Some(Some("0612345678")), None).is_err());
+        // MAIR-1418: a national number without its country is French.
+        assert!(matches!(
+            check_phone_change("phone", Some(Some("0612345678")), None),
+            Ok(PhoneChange::Set(_))
+        ));
+        assert!(check_phone_change("phone", Some(Some("020 7946 0958")), None).is_err());
     }
 
     #[test]

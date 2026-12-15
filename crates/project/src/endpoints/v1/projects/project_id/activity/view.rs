@@ -2,7 +2,9 @@ use mairie360_api_lib::database::db_interface::id_from_sql;
 use utoipa::ToSchema;
 
 use crate::database::activity::view::ActivityRow;
-use crate::database::tasks::collaboration::view::{TaskHistoryEntry, TaskHistoryRow};
+use crate::database::tasks::collaboration::view::{
+    TaskHistoryChange, TaskHistoryEntry, TaskHistoryRow,
+};
 
 /// Kind of an activity entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, ToSchema)]
@@ -57,10 +59,13 @@ pub struct ActivityItemView {
     /// task follow-up, `start_date` included), `null` for a comment and a task creation.
     #[schema(value_type = Option<Object>, example = json!({ "status": { "from": "todo", "to": "in_progress" } }))]
     pub changes: Option<serde_json::Value>,
-    /// Human-readable label: `Comment` for a comment, the label of the task follow-up otherwise
-    /// (e.g. `Status changed: À faire → En cours`).
-    #[schema(example = "Status changed: À faire → En cours")]
+    /// Label to display, in French: `Commentaire` for a comment, the label of the task follow-up
+    /// otherwise, with the old and new values (MAIR-1418, e.g. `Statut : À faire → En cours`).
+    #[schema(example = "Statut : À faire → En cours")]
     pub label: String,
+    /// The changed fields of a history entry with their French names and displayable values, as
+    /// in the task follow-up (MAIR-1418); empty for a comment and a task creation.
+    pub details: Vec<TaskHistoryChange>,
     /// Date of the entry, ISO 8601 in UTC with milliseconds.
     #[schema(format = DateTime, example = "2026-11-21T09:30:00.000Z")]
     pub created_at: String,
@@ -69,10 +74,10 @@ pub struct ActivityItemView {
 impl From<ActivityRow> for ActivityItemView {
     fn from(row: ActivityRow) -> Self {
         let kind = ActivityKind::from_stored(&row.kind);
-        let label = if kind == ActivityKind::Comment {
-            "Comment".to_string()
+        let (label, details) = if kind == ActivityKind::Comment {
+            ("Commentaire".to_string(), Vec::new())
         } else {
-            TaskHistoryEntry::from(TaskHistoryRow {
+            let entry = TaskHistoryEntry::from(TaskHistoryRow {
                 id: row.id,
                 action: row.kind.clone(),
                 label: row.label.clone(),
@@ -82,8 +87,9 @@ impl From<ActivityRow> for ActivityItemView {
                 author_id: row.author_id,
                 author_name: row.author_name.clone(),
                 created_at: row.created_at.clone(),
-            })
-            .label
+                assignee_names: row.assignee_names.clone(),
+            });
+            (entry.label, entry.details)
         };
         Self {
             kind,
@@ -95,6 +101,7 @@ impl From<ActivityRow> for ActivityItemView {
             message: row.message,
             changes: row.changes,
             label,
+            details,
             created_at: row.created_at,
         }
     }
@@ -131,6 +138,7 @@ mod tests {
             old_status: (kind == "status_changed").then(|| "todo".to_string()),
             new_status: (kind == "status_changed").then(|| "in_progress".to_string()),
             created_at: "2026-11-21T09:30:00.000Z".to_string(),
+            assignee_names: None,
         }
     }
 
@@ -139,16 +147,17 @@ mod tests {
         let comment = ActivityItemView::from(row("comment"));
         assert_eq!(
             (comment.kind, comment.label.as_str()),
-            (ActivityKind::Comment, "Comment")
+            (ActivityKind::Comment, "Commentaire")
         );
         assert_eq!(comment.task_id, None);
         let created = ActivityItemView::from(row("task_created"));
-        assert_eq!(created.label, "Task created");
+        assert_eq!(created.label, "Tâche créée");
         assert_eq!(created.task_id, Some(77));
         let updated = ActivityItemView::from(row("task_updated"));
-        assert_eq!(updated.label, "Task updated: start_date");
+        assert_eq!(updated.label, "Date de début : aucune → 01/10/2026");
+        assert_eq!(updated.details[0].field, "start_date");
         let moved = ActivityItemView::from(row("status_changed"));
-        assert_eq!(moved.label, "Status changed: todo → in_progress");
+        assert_eq!(moved.label, "Statut : À faire → En cours");
         assert_eq!(
             serde_json::to_value(moved.kind).unwrap(),
             serde_json::json!("status_changed")

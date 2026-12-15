@@ -3,7 +3,8 @@
 //! This API manages accounts but can never read a password hash: its Postgres role has no grant
 //! on `users.password`. Before a change that requires the current password (e-mail, password,
 //! second factor) it asks the authentication API, over its internal routes, whether the password
-//! is the one of the account. Those routes are guarded by a service secret and are never reached
+//! is the one of the account, and before a password change whether the new password was used
+//! recently (MAIR-1418). Those routes are guarded by a service secret and are never reached
 //! from outside the cluster.
 
 use std::sync::Arc;
@@ -40,6 +41,15 @@ pub trait PasswordChecker: Send + Sync {
     /// `Ok(false)` for a wrong password, an account without a password, an unknown or archived
     /// account: the caller answers the same way to all of them.
     async fn is_password_of(
+        &self,
+        user_id: u64,
+        password: &str,
+    ) -> Result<bool, PasswordCheckError>;
+
+    /// Whether `password` is the current password of the account or one of its recent ones (the
+    /// history the database keeps, MAIR-1418). `Ok(true)` refuses the change. An unknown or
+    /// archived account is an error: the caller checked the current password just before.
+    async fn is_password_reused(
         &self,
         user_id: u64,
         password: &str,
@@ -85,6 +95,10 @@ impl PasswordCheck {
                 "{}/internal/v1/passwords/verify",
                 base_url.trim_end_matches('/')
             ),
+            reused_url: format!(
+                "{}/internal/v1/passwords/reused",
+                base_url.trim_end_matches('/')
+            ),
             token,
             client,
         })))
@@ -102,6 +116,19 @@ impl PasswordCheck {
     ) -> Result<bool, PasswordCheckError> {
         self.0.is_password_of(user_id, password).await
     }
+
+    /// See [`PasswordChecker::is_password_reused`].
+    ///
+    /// # Errors
+    ///
+    /// When the authentication API could not answer: never read as "not reused".
+    pub async fn is_password_reused(
+        &self,
+        user_id: u64,
+        password: &str,
+    ) -> Result<bool, PasswordCheckError> {
+        self.0.is_password_reused(user_id, password).await
+    }
 }
 
 fn required_env(name: &str) -> Result<String, String> {
@@ -114,6 +141,7 @@ fn required_env(name: &str) -> Result<String, String> {
 /// The internal routes of the authentication API.
 struct AuthApi {
     verify_url: String,
+    reused_url: String,
     token: String,
     client: reqwest::Client,
 }
@@ -129,6 +157,30 @@ struct VerifyResponse {
     valid: bool,
 }
 
+#[derive(serde::Deserialize)]
+struct ReusedResponse {
+    reused: bool,
+}
+
+impl AuthApi {
+    /// Posts `{user_id, password}` to `url` with the service secret.
+    async fn post(
+        &self,
+        url: &str,
+        user_id: u64,
+        password: &str,
+    ) -> Result<reqwest::Response, PasswordCheckError> {
+        self.client
+            .post(url)
+            .header(INTERNAL_TOKEN_HEADER, &self.token)
+            .json(&VerifyRequest { user_id, password })
+            .send()
+            .await
+            // The error of the client may quote the URL, never the body: the password stays out.
+            .map_err(|error| PasswordCheckError::Unavailable(error.without_url().to_string()))
+    }
+}
+
 #[async_trait::async_trait]
 impl PasswordChecker for AuthApi {
     async fn is_password_of(
@@ -136,15 +188,7 @@ impl PasswordChecker for AuthApi {
         user_id: u64,
         password: &str,
     ) -> Result<bool, PasswordCheckError> {
-        let response = self
-            .client
-            .post(&self.verify_url)
-            .header(INTERNAL_TOKEN_HEADER, &self.token)
-            .json(&VerifyRequest { user_id, password })
-            .send()
-            .await
-            // The error of the client may quote the URL, never the body: the password stays out.
-            .map_err(|error| PasswordCheckError::Unavailable(error.without_url().to_string()))?;
+        let response = self.post(&self.verify_url, user_id, password).await?;
         match response.status() {
             status if status.is_success() => response
                 .json::<VerifyResponse>()
@@ -154,6 +198,25 @@ impl PasswordChecker for AuthApi {
             // Unknown or archived account, or a password the route refuses as malformed: not
             // the password of the account.
             reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::BAD_REQUEST => Ok(false),
+            status => Err(PasswordCheckError::Unavailable(format!("status {status}"))),
+        }
+    }
+
+    async fn is_password_reused(
+        &self,
+        user_id: u64,
+        password: &str,
+    ) -> Result<bool, PasswordCheckError> {
+        let response = self.post(&self.reused_url, user_id, password).await?;
+        // Only a result says whether the password was used: a refused secret, an unknown account,
+        // a failing service or an older authentication API without the route (404) are errors,
+        // never a "not reused" that would let a recent password through.
+        match response.status() {
+            status if status.is_success() => response
+                .json::<ReusedResponse>()
+                .await
+                .map(|body| body.reused)
+                .map_err(|error| PasswordCheckError::Unavailable(error.without_url().to_string())),
             status => Err(PasswordCheckError::Unavailable(format!("status {status}"))),
         }
     }

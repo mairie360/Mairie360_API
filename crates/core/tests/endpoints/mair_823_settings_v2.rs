@@ -251,10 +251,10 @@ async fn mair_823_change_password_refusals() {
         ),
         StatusCode::FORBIDDEN
     );
-    // Same password as the current one.
+    // Same password as the current one: reused (MAIR-1418).
     assert_eq!(
         status!(app, change_password(&jwt, PASSWORD, PASSWORD).to_request()),
-        StatusCode::BAD_REQUEST
+        StatusCode::CONFLICT
     );
     // Unknown field.
     let req = test::TestRequest::post()

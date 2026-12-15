@@ -19,9 +19,15 @@ use mairie360_api_lib::security::AuthenticatedUser;
 use mairie360_api_lib::state::AppState;
 use uuid::Uuid;
 
+/// Body of the `409`, the same as the authentication API's on its password routes (MAIR-1418):
+/// the fronts recognise it by its `password_reused:` prefix.
+pub const PASSWORD_REUSED: &str =
+    "password_reused: this password was used recently, choose a new one.";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangePasswordError {
-    SamePassword,
+    /// The new password is the current one or one of the recent ones (MAIR-1418).
+    PasswordReused,
     WrongPassword,
     TooManyRequests(u64),
     Database,
@@ -30,10 +36,7 @@ pub enum ChangePasswordError {
 impl std::fmt::Display for ChangePasswordError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::SamePassword => write!(
-                f,
-                "Invalid `new_password`: must differ from the current password"
-            ),
+            Self::PasswordReused => write!(f, "{PASSWORD_REUSED}"),
             Self::WrongPassword => write!(f, "The current password is incorrect."),
             Self::TooManyRequests(_) => write!(f, "Too many requests, please try again later."),
             Self::Database => write!(f, "An error occurred while accessing the database."),
@@ -44,7 +47,7 @@ impl std::fmt::Display for ChangePasswordError {
 impl ResponseError for ChangePasswordError {
     fn status_code(&self) -> StatusCode {
         match self {
-            Self::SamePassword => StatusCode::BAD_REQUEST,
+            Self::PasswordReused => StatusCode::CONFLICT,
             Self::WrongPassword => StatusCode::FORBIDDEN,
             Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Database => StatusCode::INTERNAL_SERVER_ERROR,
@@ -87,8 +90,21 @@ async fn change_password(
     if !valid {
         return Err(ChangePasswordError::WrongPassword);
     }
+    // The current password is reused too: no need to ask for it.
     if view.new_password() == view.current_password() {
-        return Err(ChangePasswordError::SamePassword);
+        return Err(ChangePasswordError::PasswordReused);
+    }
+    // The history of the passwords is the authentication API's (only its role reads it). An
+    // answer that is not a result refuses the change: never read as "not reused".
+    let reused = checker
+        .is_password_reused(user_id, view.new_password())
+        .await
+        .map_err(|e| {
+            tracing::error!("Change password: {e}");
+            ChangePasswordError::Database
+        })?;
+    if reused {
+        return Err(ChangePasswordError::PasswordReused);
     }
     let new_hash = passwords::hash(view.new_password()).await.map_err(|e| {
         tracing::error!("Change password: hashing error: {e}");
@@ -129,7 +145,9 @@ async fn change_password(
     operation_id = "change_my_password",
     summary = "Change one's own password",
     description = "Replaces the password of the user carried by the JWT, after checking the \
-                   current one. Every other session of the user (other devices) is revoked in the \
+                   current one and that the new one is neither the current password nor one of the \
+                   5 previous ones (MAIR-1418, asked to the authentication API, which keeps the \
+                   history). Every other session of the user (other devices) is revoked in the \
                    same transaction and published to the Redis revocation list after the commit; \
                    the session of the request stays open.\n\n\
                    Each call spends the user's budget of current-password checks (5 per 15 \
@@ -144,10 +162,10 @@ async fn change_password(
         (status = 204, description = "Password changed; the other sessions are revoked. Empty body."),
         (
             status = 400,
-            description = "Malformed JSON body, unknown field, `new_password` shorter than 8 or longer than 255 characters or holding a control character, `current_password` longer than 255 characters, or `new_password` equal to the current password. Nothing is changed.",
+            description = "Malformed JSON body, unknown field, `new_password` shorter than 12 or longer than 255 characters, holding a control character or a commonly used password, or `current_password` longer than 255 characters. Nothing is changed.",
             body = String,
             content_type = "text/plain",
-            example = json!("Invalid `new_password`: must be at least 8 characters")
+            example = json!("Invalid `new_password`: must be at least 12 characters")
         ),
         (
             status = 401,
@@ -164,6 +182,13 @@ async fn change_password(
             example = json!("The current password is incorrect.")
         ),
         (
+            status = 409,
+            description = "`new_password` is the current password or one of the 5 previous ones of the account (MAIR-1418). Nothing is changed: choose another password.",
+            body = String,
+            content_type = "text/plain",
+            example = json!("password_reused: this password was used recently, choose a new one.")
+        ),
+        (
             status = 429,
             description = "The user already had their current password checked 5 times in the last 15 minutes, right or wrong (MAIR-746). Nothing is checked nor changed; the `Retry-After` header gives the seconds to wait.",
             body = String,
@@ -173,7 +198,7 @@ async fn change_password(
         ),
         (
             status = 500,
-            description = "Database error; nothing is changed.",
+            description = "Database error, or the authentication API did not answer the password checks; nothing is changed.",
             body = String,
             content_type = "text/plain",
             example = json!("An error occurred while accessing the database.")

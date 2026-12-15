@@ -6,6 +6,13 @@ use mairie360_api::endpoints::swagger::ApiDoc;
 
 /// French texts kept on purpose, removed before the check.
 const ALLOWED: &[&str] = &[
+    // Labels of the task history, written in French for the interface (MAIR-1418). Longest
+    // first: the texts are removed in this order.
+    "Priorité : Moyenne → Haute · Échéance : 12/10/2026 → 30/10/2026",
+    "Statut : À faire → En cours",
+    "Tâche créée",
+    "Priorité",
+    "Échéance",
     // Texts mairie360_api_lib returns today (401 / 404 examples).
     "Jeton expiré",
     "Utilisateur inconnu",

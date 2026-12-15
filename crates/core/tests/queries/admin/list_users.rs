@@ -137,19 +137,23 @@ async fn admin_list_users_without_search_pages_every_user_in_name_order() {
         .fetch_all(&AdminListUsersQueryView::new(Some("  "), None, 1, 6))
         .await
         .unwrap();
-    let expected: Vec<i32> =
-        sqlx::query_scalar("SELECT id FROM users ORDER BY last_name, first_name, id LIMIT 6")
-            .fetch_all(&raw)
-            .await
-            .unwrap();
+    let expected: Vec<i32> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE NOT COALESCE(is_archived, false) \
+             ORDER BY last_name, first_name, id LIMIT 6",
+    )
+    .fetch_all(&raw)
+    .await
+    .unwrap();
     let total: i64 = pool
         .fetch_scalar(&AdminCountUsersQueryView::new(None, None))
         .await
         .unwrap();
-    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
-        .fetch_one(&raw)
-        .await
-        .unwrap();
+    // MAIR-1418: the archived (deleted) accounts are not listed.
+    let users: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE NOT COALESCE(is_archived, false)")
+            .fetch_one(&raw)
+            .await
+            .unwrap();
     let in_group: Vec<AdminUserRow> = pool
         .fetch_all(&AdminListUsersQueryView::new(
             None,
@@ -220,15 +224,20 @@ async fn mair_904_admin_list_users_filters_by_account_status_and_role_and_sorts_
         ))
         .await
         .unwrap();
+    // MAIR-1418: the archived (deleted) account is only listed when asked for (`inactive`).
     assert_eq!(
         ids(all),
         vec![
             (active, "active".to_string()),
             (invited, "invited".to_string()),
             (suspended, "suspended".to_string()),
-            (archived, "inactive".to_string()),
         ]
     );
+    let all_count: i64 = pool
+        .fetch_scalar(&AdminCountUsersQueryView::filtered(&filter(None)))
+        .await
+        .unwrap();
+    assert_eq!(all_count, 3);
     for (status, expected) in [
         ("active", active),
         ("invited", invited),
@@ -280,7 +289,7 @@ async fn mair_904_admin_list_users_filters_by_account_status_and_role_and_sorts_
         .unwrap();
     assert_eq!(
         descending.iter().map(|row| row.id).collect::<Vec<_>>(),
-        vec![archived, suspended]
+        vec![suspended, invited]
     );
 
     // Without a search, the filters and the descending order hold too (index walk branch).

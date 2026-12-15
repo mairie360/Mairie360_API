@@ -26,6 +26,7 @@ pub struct AdminListUsersQuery {
     group_id: Option<u64>,
     /// Restricts the list to one state of account (MAIR-904): `active`, `invited`, `inactive`
     /// (archived) or `suspended`, as `account_status` reads it. Any other value answers `400`.
+    /// The archived (deleted) accounts are only listed with `inactive` (MAIR-1418).
     #[param(example = "suspended")]
     account_status: Option<String>,
     /// Restricts the list to the holders of this role (MAIR-904).
@@ -74,7 +75,8 @@ impl AdminListUsersQuery {
 /// Page of the administration list of users.
 #[derive(Debug, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
 pub struct AdminListUsersResultView {
-    /// Users of the requested page, archived ones included. Empty past the last page.
+    /// Users of the requested page; archived (deleted) accounts only with
+    /// `account_status=inactive`. Empty past the last page.
     pub users: Vec<AdminUserRow>,
     /// Page actually returned, as requested or 1 by default.
     #[schema(example = 1)]
