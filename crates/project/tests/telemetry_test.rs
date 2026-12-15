@@ -2,6 +2,18 @@
 //! this API yields a root span carrying the route and the status, continues an incoming
 //! `traceparent`, carries the SQL it ran as span events, and leaves without the query string.
 //! The redaction of the logs and spans themselves is tested in the lib.
+//!
+//! These tests install a `tracing` subscriber on their thread: they run in a test binary of their
+//! own and one at a time. Next to tests running without a subscriber, the cached callsite interest
+//! can drop the SQL events of a span.
+
+#[allow(dead_code, unused_imports)]
+mod common;
+#[allow(dead_code, unused_imports, unused_macros)]
+#[path = "endpoints/harness.rs"]
+mod harness;
+
+use serial_test::serial;
 
 use actix_web::test::TestRequest;
 use actix_web::App;
@@ -14,7 +26,7 @@ use mairie360_api_lib::logging::telemetry::{trace_layer, tracer_provider, Tracin
 use tracing::subscriber::DefaultGuard;
 use tracing_subscriber::layer::SubscriberExt;
 
-use super::{get, TestContext};
+use harness::{get, TestContext};
 
 const PROJECTS: &str = "/api/v1/projects/";
 const PROJECTS_ROUTE: &str = "GET /api/v1/projects/";
@@ -69,6 +81,7 @@ fn attribute<'a>(span: &'a SpanData, key: &str) -> Option<&'a Value> {
 }
 
 #[actix_web::test]
+#[serial]
 async fn a_request_is_exported_as_a_span_with_its_sql() {
     let (exporter, provider, _guard) = in_memory_tracing();
     let ctx = TestContext::new().await;
@@ -122,6 +135,7 @@ async fn a_request_is_exported_as_a_span_with_its_sql() {
 }
 
 #[actix_web::test]
+#[serial]
 async fn a_refused_request_still_gets_its_span() {
     let (exporter, provider, _guard) = in_memory_tracing();
     let ctx = TestContext::new().await;

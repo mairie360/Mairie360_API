@@ -3,6 +3,18 @@
 //! `traceparent`, carries the SQL it ran as span events, and leaves without the query string.
 //! The redaction of the logs and spans themselves is tested in the lib; the tests below check that
 //! this API mounts it (MAIR-290: no query string, no value of a refused body in the request span).
+//!
+//! These tests install a `tracing` subscriber on their thread: they run in a test binary of their
+//! own and one at a time. Next to tests running without a subscriber, the cached callsite interest
+//! can drop the SQL events of a span.
+
+#[allow(dead_code, unused_imports)]
+mod common;
+#[allow(dead_code, unused_imports, unused_macros)]
+#[path = "endpoints/harness.rs"]
+mod harness;
+
+use serial_test::serial;
 
 use actix_web::test::TestRequest;
 use actix_web::App;
@@ -17,7 +29,7 @@ use mairie360_api_lib::test_setup::queries_setup::ADMIN_ID;
 use tracing::subscriber::DefaultGuard;
 use tracing_subscriber::layer::SubscriberExt;
 
-use super::{jwt_for, TestContext};
+use harness::{jwt_for, TestContext};
 
 const FORMATIONS: &str = "/api/v1/formations/";
 const FORMATIONS_ROUTE: &str = "GET /api/v1/formations/";
@@ -73,6 +85,7 @@ fn attribute<'a>(span: &'a SpanData, key: &str) -> Option<&'a Value> {
 }
 
 #[actix_web::test]
+#[serial]
 async fn a_request_is_exported_as_a_span_with_its_sql() {
     let (exporter, provider, _guard) = in_memory_tracing();
     let ctx = TestContext::new().await;
@@ -131,6 +144,7 @@ async fn a_request_is_exported_as_a_span_with_its_sql() {
 }
 
 #[actix_web::test]
+#[serial]
 async fn a_refused_request_still_gets_its_span() {
     let (exporter, provider, _guard) = in_memory_tracing();
     let ctx = TestContext::new().await;
@@ -149,6 +163,7 @@ async fn a_refused_request_still_gets_its_span() {
 /// MAIR-290: a refused body is described by its type in the request span, never by the value it
 /// held (`TracingLogger::default()` recorded the error `Debug`, where serde quotes the value).
 #[actix_web::test]
+#[serial]
 async fn mair_290_the_span_of_a_refused_body_holds_no_value_of_the_request() {
     const MARKER: &str = "gdpr.marker@example.com";
     const ENROL_ROUTE: &str = "POST /api/v1/admin/elearning/formations/{formation_id}/";
