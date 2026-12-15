@@ -149,6 +149,16 @@ UPDATE sessions SET created_at = created_at - interval '7 months', expires_at = 
  WHERE created_at > now() - interval '1 day';
 UPDATE connection_logs SET timestamp = timestamp - interval '13 months'
  WHERE timestamp > now() - interval '1 day';
+-- The probe's LOGIN log must exist and be back-dated before the purge: otherwise its absence
+-- afterwards would pass as a deletion under DELETE.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM connection_logs WHERE device_info = 'gdpr simulation'
+                   AND timestamp < now() - interval '1 year') THEN
+        RAISE EXCEPTION 'the probe session wrote no back-dated connection log';
+    END IF;
+END
+$$;
 SELECT * FROM fn_apply_retention_policies();
 DO $$
 DECLARE
@@ -163,7 +173,7 @@ BEGIN
             RAISE EXCEPTION 'the purge kept the back-dated connection log';
         END IF;
     ELSIF NOT v_kept THEN
-        RAISE EXCEPTION 'no connection log was back-dated past its retention';
+        RAISE EXCEPTION 'the purge removed the connection log its strategy keeps';
     END IF;
 END
 $$;
