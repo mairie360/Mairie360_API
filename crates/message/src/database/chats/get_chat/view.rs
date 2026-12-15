@@ -273,8 +273,8 @@ impl ApiRequestDto for GetChatChangesQueryView {
 
 /// Header of chat `chat_id` as seen by `user_id`: the same fields as a line of the chat list
 /// (`GetChatsQueryResultView`), read for one chat, plus the cursor of its latest message change
-/// ([`ChatHeader`]). The name of a direct chat is the other participant's; an administrator who is
-/// not a participant gets both names.
+/// ([`ChatHeader`]). The name of a direct chat is the other participant's (only its participants
+/// may read it).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GetChatHeaderQueryView {
     params: Vec<QueryParam>,

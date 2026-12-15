@@ -90,8 +90,11 @@ impl ApiRequestDto for GetProjectsQueryView {
                     FROM tasks t WHERE t.project_id = p.id) a ON true \
                 WHERE ",
             crate::project_visible_to_user_sql!(),
-            " AND ($2 = '' OR strpos(lower(p.title), lower($2)) > 0 \
-                     OR strpos(lower(COALESCE(p.description, '')), lower($2)) > 0) \
+            // Case-insensitive substring of the title or the description. `ILIKE` lets the GIN
+            // trigram indexes of both columns serve it; `\`, `%` and `_` of the term are escaped
+            // so they only match themselves.
+            " AND ($2 = '' OR p.title ILIKE '%' || replace(replace(replace($2, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%' ESCAPE '\\' \
+                     OR p.description ILIKE '%' || replace(replace(replace($2, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%' ESCAPE '\\') \
                   AND ($3 = '' OR (CASE WHEN p.status::text IN ('todo', 'active', 'review', 'suspended', 'completed') \
                                    THEN p.status::text ELSE 'other' END) = ANY (string_to_array($3, ','))) \
              ), filtered AS MATERIALIZED ( \

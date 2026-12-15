@@ -16,7 +16,7 @@ governor = "0.10"
 calendar_api = { path = "crates/calendar" }
 core_api = { path = "crates/core" }
 elearning_api = { path = "crates/elearning" }
-mairie360_api_lib = { version = "7.0.0", features = ["otel", "tracing-actix"] }
+mairie360_api_lib = { version = "7.2.3", features = ["otel", "tracing-actix"] }
 message_api = { path = "crates/message" }
 percent-encoding = "2.3"
 project_api = { path = "crates/project" }
@@ -32,7 +32,7 @@ utoipa-swagger-ui = { version = "10", features = ["actix-web"] }
 async-trait = "0.1.89"
 # Captures the request log of actix's `Logger` in the request_log tests (MAIR-290).
 log = "0.4"
-mairie360_api_lib = { version = "7.0.0", features = ["test-utils"] }
+mairie360_api_lib = { version = "7.2.3", features = ["test-utils"] }
 jsonwebtoken = "12"
 url = "2.5"
 # Parses the connection URL the way the pool does (`tests/pg_url_test.rs`).
@@ -51,10 +51,10 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
-
-# TEMPORARY (MAIR-1245): replace by the released version once API_lib is published. The shared
-# skeleton (headers, db_failure, client_ip, passwords, INT8 ids, PingQueryView) is on this branch of
-# API_lib, for every crate of the workspace; drop this section and require the released 7.x that
-# carries it.
-[patch.crates-io]
-mairie360_api_lib = { git = "https://github.com/mairie360/API_lib", branch = "claude/awesome-bell-g6nd9g" }
+# Smaller and faster binary: cross-crate inlining (thin LTO, close to fat LTO for a fraction of the build time), one
+# codegen unit, no symbols (fewer code pages resident in memory, lighter image). `panic` stays `unwind` on purpose:
+# a panicking handler unwinds its worker thread and actix-server starts a new worker, `abort` would stop the whole
+# process.
+lto = "thin"
+codegen-units = 1
+strip = true
