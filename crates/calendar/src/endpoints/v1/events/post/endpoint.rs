@@ -7,9 +7,8 @@ use mairie360_api_lib::error::ApiLibError;
 use mairie360_api_lib::security::AuthenticatedUser;
 use mairie360_api_lib::state::AppState;
 
-use crate::database::event::add_member::view::AddUserToEventQueryView;
+use crate::database::event::assign_members::view::AssignEventMembersQueryView;
 use crate::database::event::create::view::CreateEventQueryView;
-use crate::database::event::validation::view::CanAssignUserQueryView;
 use crate::endpoints::error::{database_error, ApiError};
 use crate::endpoints::json::JsonBody;
 use crate::endpoints::v1::events::post::view::{PostEventResultView, PostEventView};
@@ -129,23 +128,19 @@ pub async fn create_event(
         .fetch_scalar(&CreateEventQueryView::new(auth_user.id, &input))
         .await
         .map_err(database_error)?;
-    for &user_id in &members {
-        let assignable: bool = tx
-            .fetch_scalar(&CanAssignUserQueryView::new(auth_user.id, user_id))
-            .await
-            .map_err(database_error)?;
-        if !assignable {
-            return Err(ApiError::Forbidden);
-        }
-        match tx
-            .execute(&AddUserToEventQueryView::new(
-                user_id,
+    // Every member is checked and inserted by one set-based statement, whatever their number: it
+    // inserts nobody when one of them is outside the caller's scope.
+    if !members.is_empty() {
+        let assigned: Result<bool, ApiLibError> = tx
+            .fetch_scalar(&AssignEventMembersQueryView::new(
                 id_from_sql(event_id),
                 auth_user.id,
+                &members,
             ))
-            .await
-        {
-            Ok(()) => {}
+            .await;
+        match assigned {
+            Ok(true) => {}
+            Ok(false) => return Err(ApiError::Forbidden),
             // Ids are distinct and the event is new: only a concurrent account change gets here.
             Err(ApiLibError::Database(DbError::ForeignKeyViolation(_))) => {
                 return Err(ApiError::Forbidden)
@@ -180,5 +175,5 @@ fn validate_members(members: &[u64]) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Users assignable in one creation: bounds the transaction (one query pair per member).
+/// Users assignable in one creation: bounds the id list of the single assignment statement.
 pub const MAX_CREATED_MEMBERS: usize = 500;

@@ -138,3 +138,86 @@ async fn mair_1228_rejects_a_short_term_a_bad_limit_and_no_session() {
     let anonymous = TestRequest::get().uri("/api/v1/calendar/search?q=conseil");
     assert_eq!(status_of!(app, anonymous), 401);
 }
+
+async fn start_on(ctx: &TestContext, event_id: u64, date: &str) {
+    raw_sql(
+        &ctx.db,
+        format!(
+            "UPDATE events SET start_date = '{date}', end_date = '{date}'::timestamptz + interval '1 hour' \
+             WHERE id = {event_id}"
+        ),
+    )
+    .await;
+}
+
+async fn search(ctx: &TestContext, caller: u64, term: &str, limit: u32) -> Vec<u64> {
+    let app = init_app!(ctx);
+    let body: Value = call_and_read_body_json(
+        &app,
+        TestRequest::get()
+            .uri(&format!("/api/v1/calendar/search?q={term}&limit={limit}"))
+            .insert_header(bearer(caller))
+            .to_request(),
+    )
+    .await;
+    ids(&body)
+}
+
+/// MAIR-1391: a frequent term is answered from the newest events (the window of the query) when enough of them start
+/// with it. The answer must stay the one of the full sort: the newest names starting with the term, a newer name
+/// containing it elsewhere left out, a private event of someone else left out.
+#[tokio::test]
+async fn mair_1391_a_frequent_term_is_answered_by_the_newest_names_starting_with_it() {
+    let ctx = TestContext::new().await;
+    let creator = create_user(&ctx.db, "Creator", Some("User")).await;
+    let caller = create_user(&ctx.db, "Caller", Some("User")).await;
+    let term = marker("agenda");
+    let mut prefixed = Vec::new();
+    for day in 1..=3 {
+        let event = ctx.event(creator, "Public").await;
+        rename(&ctx, event, &format!("{term} {day}")).await;
+        start_on(&ctx, event, &format!("2999-01-0{day}T10:00:00Z")).await;
+        prefixed.push(event);
+    }
+    let infix = ctx.event(creator, "Public").await;
+    rename(&ctx, infix, &format!("Ordre du jour {term}")).await;
+    start_on(&ctx, infix, "2999-01-09T10:00:00Z").await;
+    let hidden = ctx.event(creator, "Private").await;
+    rename(&ctx, hidden, &format!("{term} privé")).await;
+    start_on(&ctx, hidden, "2999-01-08T10:00:00Z").await;
+
+    assert_eq!(
+        search(&ctx, caller, &term, 2).await,
+        vec![prefixed[2], prefixed[1]],
+        "the two newest names starting with the term, nothing else"
+    );
+    assert_eq!(
+        search(&ctx, creator, &term, 2).await,
+        vec![hidden, prefixed[2]],
+        "the owner sees its private event"
+    );
+}
+
+/// MAIR-1391: when the newest events hold too few names starting with the term, the full query answers, and still
+/// ranks those names before the newer ones that only contain the term.
+#[tokio::test]
+async fn mair_1391_a_rare_term_still_ranks_the_names_starting_with_it_first() {
+    let ctx = TestContext::new().await;
+    let creator = create_user(&ctx.db, "Creator", Some("User")).await;
+    let term = marker("voirie");
+    let old_prefixed = ctx.event(creator, "Public").await;
+    rename(&ctx, old_prefixed, &format!("{term} ancien")).await;
+    start_on(&ctx, old_prefixed, "1990-01-01T10:00:00Z").await;
+    let new_infix = ctx.event(creator, "Public").await;
+    rename(&ctx, new_infix, &format!("Chantier {term}")).await;
+    start_on(&ctx, new_infix, "2999-02-01T10:00:00Z").await;
+    let old_infix = ctx.event(creator, "Public").await;
+    rename(&ctx, old_infix, &format!("Travaux {term}")).await;
+    start_on(&ctx, old_infix, "1990-01-02T10:00:00Z").await;
+
+    assert_eq!(
+        search(&ctx, creator, &term, 8).await,
+        vec![old_prefixed, new_infix, old_infix]
+    );
+    assert_eq!(search(&ctx, creator, &term, 1).await, vec![old_prefixed]);
+}

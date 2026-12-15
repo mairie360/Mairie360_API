@@ -158,7 +158,7 @@ async fn trigger_remove_user_from_chat(
         ),
         (
             status = 404,
-            description = "No chat matches `chat_id`, or the caller is neither one of its members nor an administrator (both cases are deliberately indistinguishable).",
+            description = "No chat matches `chat_id`, or the caller is neither one of its members nor an administrator (never for a direct chat the administrator is not in) (both cases are deliberately indistinguishable).",
             body = String,
             content_type = "text/plain",
             example = json!("Unknown chat.")
