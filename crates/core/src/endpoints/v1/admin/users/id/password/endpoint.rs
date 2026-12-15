@@ -1,3 +1,6 @@
+use crate::database::admin::protection::{
+    AuditContextQueryView, HoldsAdminRoleQueryView, ADMIN_PASSWORD_RESET_REASON,
+};
 use crate::database::admin::reset_password::{
     AdminResetPasswordQueryView, AdminResetPasswordResult,
 };
@@ -19,8 +22,14 @@ enum ResetPasswordError {
     /// The password breaks the identity rule (MAIR-757); the text names it.
     Rejected(String),
     UnknownUser,
+    /// The target holds the Admin role: no administrator resets another one.
+    AdminTarget,
     DatabaseError,
 }
+
+/// Body of the `403` answered when the target of a reset is an administrator.
+pub const ADMIN_TARGET_MESSAGE: &str =
+    "The account of an administrator cannot be reset by an administrator.";
 
 impl std::fmt::Display for ResetPasswordError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -31,6 +40,7 @@ impl std::fmt::Display for ResetPasswordError {
             ),
             Self::Rejected(reason) => f.write_str(reason),
             Self::UnknownUser => write!(f, "Unknown user"),
+            Self::AdminTarget => f.write_str(ADMIN_TARGET_MESSAGE),
             Self::DatabaseError => write!(f, "Database error occurred"),
         }
     }
@@ -41,6 +51,7 @@ impl ResponseError for ResetPasswordError {
         match self {
             Self::InvalidPassword | Self::Rejected(_) => StatusCode::BAD_REQUEST,
             Self::UnknownUser => StatusCode::NOT_FOUND,
+            Self::AdminTarget => StatusCode::FORBIDDEN,
             Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -60,6 +71,7 @@ fn identity_error(e: IdentityCheckError) -> ResetPasswordError {
 
 async fn reset_password(
     state: web::Data<AppState>,
+    admin_id: u64,
     user_id: u64,
     view: AdminResetPasswordView,
 ) -> Result<(), ResetPasswordError> {
@@ -100,6 +112,22 @@ async fn reset_password(
     )
     .await
     .map_err(identity_error)?;
+    // Checked inside the transaction of the write, on the role and not on `is_admin()`: a
+    // suspended administrator stays protected.
+    if tx
+        .fetch_scalar::<bool, _>(&HoldsAdminRoleQueryView::new(user_id))
+        .await
+        .map_err(database_error)?
+    {
+        return Err(ResetPasswordError::AdminTarget);
+    }
+    // The audit row the `users` trigger writes names the administrator and the reason.
+    tx.execute(&AuditContextQueryView::new(
+        admin_id,
+        ADMIN_PASSWORD_RESET_REASON,
+    ))
+    .await
+    .map_err(database_error)?;
     let result: AdminResetPasswordResult = tx
         .fetch_one(&AdminResetPasswordQueryView::new(user_id, &hashed_password))
         .await
@@ -109,6 +137,12 @@ async fn reset_password(
     if result.updated() {
         // The reset revoked every session of the user: other APIs refuse their JWTs too.
         publish_revoked_sessions(state.get_redis(), result.revoked_sessions()).await;
+        tracing::warn!(
+            admin_id,
+            user_id,
+            revoked_sessions = result.revoked_sessions().len(),
+            "AUDIT: password reset by an administrator"
+        );
         Ok(())
     } else {
         Err(ResetPasswordError::UnknownUser)
@@ -121,7 +155,10 @@ async fn reset_password(
     summary = "Reset the password of a user (administration)",
     description = "Gives an account a new password, without going through the reset \
                    e-mail. Used to unblock a user who no longer has access to their \
-                   mailbox. Reserved to administrators.\n\n\
+                   mailbox. Reserved to administrators, and never on the account of an \
+                   administrator (`403`, whatever the state of that account): an administrator who \
+                   lost their password uses the reset e-mail. Each reset is written in the audit log \
+                   of the account with the administrator and the reason, and logged.\n\n\
                    The password must hold 12 to 255 characters, counted in \
                    characters, not in bytes, must not be a commonly used password and must not \
                    contain the account's first name or last name (MAIR-757). The response has an empty body.",
@@ -154,10 +191,10 @@ async fn reset_password(
         ),
         (
             status = 403,
-            description = "The user is authenticated but is not an administrator.",
+            description = "The user is authenticated but is not an administrator (`Forbidden: User is not an admin.`), or the target account holds the Admin role (`The account of an administrator cannot be reset by an administrator.`).",
             body = String,
             content_type = "text/plain",
-            example = json!("Forbidden: User is not an admin.")
+            example = json!("The account of an administrator cannot be reset by an administrator.")
         ),
         (
             status = 404,
@@ -181,12 +218,12 @@ async fn reset_password(
 )]
 #[patch("/password")]
 pub async fn admin_reset_user_password(
-    _: AdminUser,
+    admin: AdminUser,
     state: web::Data<AppState>,
     path: web::Path<u64>,
     view: ValidatedJson<AdminResetPasswordView>,
 ) -> Result<impl Responder, ResetPasswordError> {
-    reset_password(state, path.into_inner(), view.into_inner()).await?;
+    reset_password(state, admin.id, path.into_inner(), view.into_inner()).await?;
 
     Ok(HttpResponse::NoContent().finish())
 }

@@ -3,6 +3,21 @@
 //! `traceparent`, carries the SQL it ran as span events, and leaves without the client address
 //! nor the query string (MAIR-290). The redaction of the logs and spans themselves is tested in
 //! the lib.
+//!
+//! These tests install a `tracing` subscriber on their thread: they run in a test binary of their
+//! own and one at a time. Next to tests running without a subscriber, the cached callsite interest
+//! can drop the SQL events of a span.
+#![allow(clippy::assert_is_empty)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
+#[allow(dead_code, unused_imports)]
+mod common;
+
+use serial_test::serial;
 
 use crate::common::core_db_url;
 use actix_web::{test, web, App};
@@ -79,6 +94,7 @@ fn attribute<'a>(span: &'a SpanData, key: &str) -> Option<&'a Value> {
 }
 
 #[tokio::test]
+#[serial]
 async fn a_request_is_exported_as_a_span_with_its_sql() {
     std::sync::LazyLock::force(&INIT);
     let (exporter, provider) = in_memory_provider();
@@ -157,6 +173,7 @@ async fn a_request_is_exported_as_a_span_with_its_sql() {
 }
 
 #[tokio::test]
+#[serial]
 async fn a_refused_request_still_gets_its_span() {
     std::sync::LazyLock::force(&INIT);
     let (exporter, provider) = in_memory_provider();

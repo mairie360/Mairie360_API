@@ -10,6 +10,13 @@
 COMPOSE_FILE="docker-compose-security.yml"
 SERVICE_NAME="security-scan"
 
+# Modules to test, chosen before anything is built so that an unknown name fails at once (see the
+# loop below).
+# shellcheck source=scripts/modules.sh
+source "$(dirname "$0")/scripts/modules.sh" || exit 1
+MODULES="$(select_modules "${SECURITY_MODULES:-}")" || exit 1
+echo "==> ZAP modules: $(echo "$MODULES" | tr '\n' ' ')"
+
 if [ -z "${IMAGE_REF:-}" ]; then
     echo "==> [0/4] IMAGE_REF is empty: building mairie360-api:local from development.Dockerfile..."
     IMAGE_REF="mairie360-api:local"
@@ -36,8 +43,9 @@ fi
 
 # One module at a time: each gets a fresh stack (the scan creates and deletes rows) and a ZAP scan
 # of its part of the contract only, so that ZAP never holds the requests and alerts of the whole
-# API at once. SECURITY_MODULES narrows the list (e.g. `SECURITY_MODULES="core" ./security_test.sh`).
-MODULES="${SECURITY_MODULES:-server core project calendar message elearning}"
+# API at once. The modules are those of tests/modules.json (scripts/modules.sh); TEST_MODULES
+# narrows the list (e.g. `TEST_MODULES=core ./security_test.sh`, one module per job of the CI
+# matrix, MAIR-1406), as SECURITY_MODULES still does locally.
 EXIT_CODE=0
 FAILED=""
 for ZAP_MODULE in $MODULES; do

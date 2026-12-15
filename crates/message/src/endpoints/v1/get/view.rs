@@ -61,6 +61,14 @@ pub struct ChatView {
     /// not move it.
     #[schema(value_type = String, format = DateTime, example = "2026-09-16T09:12:00.482113Z")]
     last_activity_at: DateTime<Utc>,
+    /// Start (200 characters) of the latest message of the chat written by a member and not deleted (system
+    /// notes such as member changes are skipped), to preview it
+    /// in the list. `null` for a chat without message.
+    #[schema(example = "See you at 5 pm", nullable = true, required = true)]
+    last_message: Option<String>,
+    /// Sending date of that message; `null` for a chat without message.
+    #[schema(value_type = Option<String>, format = DateTime, example = "2026-09-16T09:12:00.482113Z", nullable = true, required = true)]
+    last_message_at: Option<DateTime<Utc>>,
 }
 
 impl ChatView {
@@ -81,7 +89,20 @@ impl ChatView {
             member_count,
             unread_count,
             last_activity_at,
+            last_message: None,
+            last_message_at: None,
         }
+    }
+
+    /// The latest message written by a member and not deleted, system notes skipped (none for a chat without one).
+    pub fn with_last_message(
+        mut self,
+        last_message: Option<String>,
+        last_message_at: Option<DateTime<Utc>>,
+    ) -> Self {
+        self.last_message = last_message;
+        self.last_message_at = last_message_at;
+        self
     }
 
     pub fn id(&self) -> u64 {
@@ -111,6 +132,14 @@ impl ChatView {
     pub fn last_activity_at(&self) -> DateTime<Utc> {
         self.last_activity_at
     }
+
+    pub fn last_message(&self) -> Option<&str> {
+        self.last_message.as_deref()
+    }
+
+    pub fn last_message_at(&self) -> Option<DateTime<Utc>> {
+        self.last_message_at
+    }
 }
 
 impl From<GetChatsQueryResultView> for ChatView {
@@ -124,6 +153,7 @@ impl From<GetChatsQueryResultView> for ChatView {
             result.unread_count,
             result.last_activity_at,
         )
+        .with_last_message(result.last_message, result.last_message_at)
     }
 }
 
@@ -237,5 +267,53 @@ impl GetChatsResultView {
 
     pub fn has_more(&self) -> bool {
         self.has_more
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(last_message: Option<&str>) -> GetChatsQueryResultView {
+        GetChatsQueryResultView {
+            id: 5,
+            title: Some("Urban planning department".to_string()),
+            kind: "group".to_string(),
+            contact_id: None,
+            member_count: 8,
+            unread_count: 0,
+            last_activity_at: Utc::now(),
+            last_message: last_message.map(str::to_string),
+            last_message_at: last_message.map(|_| Utc::now()),
+        }
+    }
+
+    #[test]
+    fn mair_1375_a_chat_line_carries_its_latest_message() {
+        let page = GetChatsResultView::from_rows(vec![row(Some("See you at 5 pm"))], 10);
+        let chat = &page.chats()[0];
+        assert_eq!(chat.last_message(), Some("See you at 5 pm"));
+        assert!(chat.last_message_at().is_some());
+        let json = serde_json::to_value(chat).unwrap();
+        assert_eq!(json["last_message"], "See you at 5 pm");
+        assert!(json["last_message_at"].is_string());
+    }
+
+    #[test]
+    fn mair_1375_a_chat_without_message_serializes_null_keys() {
+        let page = GetChatsResultView::from_rows(vec![row(None)], 10);
+        let json = serde_json::to_value(&page.chats()[0]).unwrap();
+        assert!(json["last_message"].is_null());
+        assert!(json["last_message_at"].is_null());
+    }
+
+    #[test]
+    fn mair_1375_a_row_without_the_new_columns_still_reads() {
+        let row: GetChatsQueryResultView = serde_json::from_value(serde_json::json!({
+            "id": 1, "title": null, "kind": "group", "contact_id": null, "member_count": 2,
+            "unread_count": 0, "last_activity_at": "2026-09-16T09:12:00Z"
+        }))
+        .unwrap();
+        assert!(row.last_message.is_none());
     }
 }
