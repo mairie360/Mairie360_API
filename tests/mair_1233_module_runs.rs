@@ -72,30 +72,15 @@ fn mair_1233_every_path_of_the_contract_belongs_to_one_module() {
     assert_eq!(owner("/api/v1/searchx", &modules), None);
 }
 
-/// Every module has its volume seed and is in the default list of both scripts.
+/// Every module has its volume seed. Both scripts run the modules of `tests/modules.json` itself
+/// (`scripts/modules.sh`, MAIR-1406): `tests/mair_1406_parallel_module_gates.rs` checks it.
 #[test]
-fn mair_1233_every_module_has_its_seed_and_its_runs() {
-    let performance = read("performance_test.sh");
-    let security = read("security_test.sh");
+fn mair_1233_every_module_has_its_seed() {
     for module in modules().keys() {
         assert!(
             root().join(format!("init-perf/{module}.sql")).is_file(),
             "init-perf/{module}.sql is missing"
         );
-        for (script, text, variable) in [
-            ("performance_test.sh", &performance, "PERF_MODULES:-"),
-            ("security_test.sh", &security, "SECURITY_MODULES:-"),
-        ] {
-            let list = text
-                .split(variable)
-                .nth(1)
-                .and_then(|rest| rest.split('}').next())
-                .unwrap_or_else(|| panic!("{script} has no default module list"));
-            assert!(
-                list.split_whitespace().any(|name| name == module),
-                "{script} does not run the module {module}"
-            );
-        }
     }
 }
 

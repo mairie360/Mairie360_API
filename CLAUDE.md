@@ -48,7 +48,13 @@ pool and Redis.
 this API (`tests/mair_1239_authentication_split.rs`). Both services work on the same Postgres
 database (each under its own role) and the same Redis, with the same key prefix (none in the
 stacks): the tokens one writes are read by the other (invitation and e-mail change tokens written
-here, session state and revocation list written by both).
+here, session state and revocation list written by both). A batch of revoked sessions is published
+through the lib's `jwt_manager::publish_revoked_sessions` (`core_api::session_revocation::publish_revoked_sessions`,
+MAIR-1292): each write is retried before a `[CRITICAL]` log. A single session (logout, report) goes
+through `publish_revoked_session`, one `mark_session_revoked` write without retry. When a revocation
+never reaches Redis, a state the lib cached after reading Postgres is refused within 60 s, but the
+active state written at sign-in or refresh (`publish_session_state`) stays accepted until its TTL,
+up to 15 minutes.
 
 - **What stays here**: the accounts and their administration, the other `/sessions/*` routes (list,
   history, logout by JWT, revoke, report), the account security routes (`/user/me/2fa/*`,
@@ -59,8 +65,11 @@ here, session state and revocation list written by both).
   check itself (no grant on the hash). `core_api::auth_client::PasswordCheck` calls
   `POST {AUTH_API_URL}/internal/v1/passwords/verify` with the header
   `X-Internal-Token: {INTERNAL_API_TOKEN}` for `POST /user/me/password`, the e-mail change of
-  `PATCH /user/me/` and `POST /user/me/2fa/disable/`. An authentication API that does not answer
-  is never read as a right password.
+  `PATCH /user/me/`, `POST /user/me/2fa/disable/` and the passkey registration
+  `POST /user/me/passkeys/options/` (MAIR-1286: its body carries exactly one proof, `current_password`
+  or a second-factor `code` checked here under the policy; `400` without, `422` when wrong (`403` stays the policy refusal), `503`
+  when the password cannot be checked, so a session JWT alone never adds a passkey). An
+  authentication API that does not answer is never read as a right password.
 - **Configuration**: `AUTH_API_URL` (base URL of the authentication API inside the cluster) and
   `INTERNAL_API_TOKEN` (the service secret both hold, at least 32 characters) are **required**:
   `CoreModule::start()` refuses to start without them. This API holds no `JWT_PRIVATE_KEY` and
@@ -138,18 +147,25 @@ application; it starts no background task. Every route of the module is behind t
 maps each module (`server` for the probes and the global search, `core`, `project`, `calendar`,
 `message`, `elearning`) to its path prefixes, the longest prefix winning.
 
-- `security_test.sh` loops over the modules (`SECURITY_MODULES` narrows the list): a fresh stack
+- `tests/modules.json` is the only list of modules: `scripts/modules.sh` (sourced by both scripts)
+  reads its keys in file order and picks the modules of a run: `TEST_MODULES` (commas or spaces,
+  `all` = every module), else the script's own `SECURITY_MODULES` / `PERF_MODULES` (kept for local
+  use), else every module; an unknown name fails before anything is built.
+  `scripts/test-modules.sh <zap|k6>` prints the same list, one per line (MAIR-1406): the staging
+  promotion of mairie360/CICD runs one ZAP and one k6 job per module with `TEST_MODULES=<module>`.
+- `security_test.sh` loops over the modules: a fresh stack (`down -v` before and after)
   per module and a ZAP scan of the contract narrowed to it (`tests/zap/scan_module.sh` and
   `module_spec.py`, mounted in the ZAP container; the coverage hook reads the same narrowed file).
-- `performance_test.sh` loops the same way (`PERF_MODULES`): a fresh stack seeded with
+- `performance_test.sh` loops the same way: a fresh stack seeded with
   `init-test.sql` and `init-perf/<module>.sql`, then k6 with `K6_MODULE=<module>`, which keeps the
   handlers, fixtures and scenarios of that module and checks the coverage against its operations.
   Without `K6_MODULE` k6 runs every module together (stress runs by hand).
 - A script fails when one module fails, and names the failed modules at the end.
 - `tests/mair_1233_module_runs.rs` checks that every path of the contract belongs to one module,
-  that each module has its seed and its place in both scripts, and that a k6 file only handles
-  routes of its module. Adding a module: a line in `tests/modules.json`, `init-perf/<module>.sql`,
-  `k6/<module>.js` and the two default lists.
+  that each module has its seed, and that a k6 file only handles routes of its module;
+  `tests/mair_1406_parallel_module_gates.rs` checks the list of `test-modules.sh`, the selection
+  and, with a stub `docker`, that `TEST_MODULES=<module>` starts exactly that module. Adding a
+  module: a line in `tests/modules.json`, `init-perf/<module>.sql` and `k6/<module>.js`.
 
 **Rate limiting** (`src/rate_limit.rs`): there is no budget shared by every route. A caller (the
 user, or the address of an anonymous caller) has one budget **per route**, a route being a method
@@ -369,6 +385,19 @@ be built on an unreachable database (`tests/health_test.rs::startup_refuses_an_u
   transaction (MAIR-420): `let mut tx = state.get_smart_db().begin().await?;`, the queries on `tx`, then
   `tx.commit().await?`. An early `?` drops `tx` and rolls back what already ran; never compensate by hand with a
   `DELETE` whose error is ignored. A single CTE statement is fine too. `tests/transaction_test.rs` is the example.
+
+## Skeleton served by the lib (MAIR-1245)
+
+The template code this API shared with the authentication API now lives in `mairie360_api_lib`;
+the modules keep thin re-exports so that call sites and tests do not change. In the server:
+`endpoints::headers::default_headers` (lib `headers`, also re-exported by every `crates/<module>`),
+`database::pg_url::build_pg_url` (the API keeps `api_pg_url` and its `SESSION_OPTIONS`),
+`database::ping::PingQueryView`, `request_log::request_logger` and the whole of
+`endpoints::validation`. In `crates/core` (the copies it shared with Auth_API): `endpoints::db_error`
+(lib `database::db_failure`), `database::ids`, `passwords`, `client_ip`, `endpoints::ready`'s
+`PingQueryView` and the generic part of `endpoints::validation`. A change to one of them goes to
+API_lib. The server's own `endpoints::db_error::classify_db_error` and the other modules'
+`validation.rs` still differ from the lib and stay local.
 
 ## Logs and observability (MAIR-503)
 

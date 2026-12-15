@@ -14,6 +14,7 @@ pub enum GetCertificateError {
     Forbidden,
     NotCompleted,
     DatabaseError,
+    RenderError,
 }
 
 impl std::fmt::Display for GetCertificateError {
@@ -28,6 +29,9 @@ impl std::fmt::Display for GetCertificateError {
             GetCertificateError::DatabaseError => {
                 write!(f, "An error occurred while accessing the database.")
             }
+            GetCertificateError::RenderError => {
+                write!(f, "The attestation could not be generated.")
+            }
         }
     }
 }
@@ -37,7 +41,9 @@ impl ResponseError for GetCertificateError {
         match self {
             GetCertificateError::Forbidden => StatusCode::FORBIDDEN,
             GetCertificateError::NotCompleted => StatusCode::CONFLICT,
-            GetCertificateError::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
+            GetCertificateError::DatabaseError | GetCertificateError::RenderError => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
         }
     }
 
@@ -84,7 +90,14 @@ async fn trigger_get_certificate(
         return Err(GetCertificateError::NotCompleted);
     }
     let attestation = attestation(&row).ok_or(GetCertificateError::NotCompleted)?;
-    Ok(render(&[attestation]))
+    // Font subsetting and layout are CPU work: they run on the blocking pool, never on an async
+    // worker.
+    web::block(move || render(&[attestation]))
+        .await
+        .map_err(log_error(
+            "trigger_get_certificate",
+            GetCertificateError::RenderError,
+        ))
 }
 
 #[utoipa::path(
@@ -146,7 +159,7 @@ async fn trigger_get_certificate(
         ),
         (
             status = 500,
-            description = "Database error.",
+            description = "Database error, or the PDF could not be generated.",
             body = String,
             content_type = "text/plain",
             example = json!("An error occurred while accessing the database.")

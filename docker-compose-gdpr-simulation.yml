@@ -119,7 +119,7 @@ services:
       retries: 5
 
   seeder:
-    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    image: postgres:19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
     depends_on:
       liquibase:
         condition: service_completed_successfully
@@ -179,7 +179,7 @@ services:
   # That image is distroless too: this sidecar polls its /ready and the API waits for it to
   # complete, since it cannot check a password without the authentication API.
   auth-ready:
-    image: curlimages/curl:latest@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    image: curlimages/curl:latest@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
     depends_on:
       auth:
         condition: service_started
@@ -227,7 +227,7 @@ services:
   # healthcheck: this sidecar polls /ready (Postgres + Redis) and the services that need the API wait for it to
   # complete instead.
   mairie360-ready:
-    image: curlimages/curl:latest@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    image: curlimages/curl:latest@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
     depends_on:
       mairie360:
         condition: service_started
@@ -241,7 +241,7 @@ services:
       - backend
 
   gdpr-simulation:
-    image: node:26-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1
+    image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
     user: "${GDPR_UID:-0}:${GDPR_GID:-0}"
     depends_on:
       mairie360-ready:
@@ -276,7 +276,7 @@ services:
   # Fake Resend (WireMock): the Core module and the authentication API send their e-mails here;
   # its journal is what the runners read the links from.
   fake-resend:
-    image: wiremock/wiremock:3.13.2@sha256:0d4ecb3e4dc8213fd7a4d37d6a78f6e6b553a6d2e15bd51b0999781282ac61b3
+    image: wiremock/wiremock:3.13.3@sha256:69813a9bda7dc3b9761d009a93bc7ea1cd716d148eb0616572faba9b6cc079a3
     restart: always
     command: ["--port", "8080", "--global-response-templating", "--max-request-journal-entries", "10000"]
     volumes:

@@ -1,5 +1,7 @@
-use mairie360_api::database::pg_url::build_pg_url;
+use mairie360_api::database::pg_url::{api_pg_url, build_pg_url};
 use percent_encoding::percent_decode_str;
+use sqlx::postgres::PgConnectOptions;
+use std::str::FromStr;
 use url::Url;
 
 fn decode(component: &str) -> String {
@@ -50,4 +52,36 @@ fn base64_password_with_slash_round_trips() {
 
     assert_eq!(parsed.port(), Some(5432));
     assert_eq!(parsed.password().map(decode).as_deref(), Some(password));
+}
+
+/// MAIR-1406: the API opens every session with JIT off. sqlx must read the setting from the URL,
+/// and it must not hide the credentials or the database.
+#[test]
+fn mair_1406_the_api_url_turns_jit_off_for_every_session() {
+    // Reserved characters in the password, as the generated secrets have (not a real secret).
+    let password = "test/pass+word=";
+    let url = api_pg_url(
+        "mairie360_api",
+        password,
+        "db",
+        "5432",
+        "mairie_360_database",
+    );
+    let options = PgConnectOptions::from_str(&url).expect("sqlx must parse the URL");
+
+    assert_eq!(options.get_options(), Some("-c jit=off"));
+    assert_eq!(options.get_username(), "mairie360_api");
+    assert_eq!(options.get_host(), "db");
+    assert_eq!(options.get_port(), 5432);
+    assert_eq!(options.get_database(), Some("mairie_360_database"));
+    let parsed = Url::parse(&url).expect("the URL must be valid");
+    assert_eq!(parsed.password().map(decode).as_deref(), Some(password));
+}
+
+#[test]
+fn mair_1406_the_api_url_is_the_plain_url_plus_the_session_options() {
+    assert_eq!(
+        api_pg_url("postgres", "postgres", "db", "5432", "postgres"),
+        "postgres://postgres:postgres@db:5432/postgres?options[jit]=off"
+    );
 }
