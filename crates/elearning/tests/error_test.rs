@@ -60,10 +60,17 @@ fn field<'a>(event: &'a Captured, name: &str) -> Option<&'a str> {
         .map(|(_, value)| value.as_str())
 }
 
+// Every call of `log_error` that reaches its `error!` runs under a capturing subscriber. Called
+// without one, the callsite could cache "never interested" while a parallel test installs its
+// subscriber, and that test would then capture no event.
 #[test]
 fn mair_395_log_error_yields_the_mapped_value() {
-    let result: Result<(), &str> = Err("connection refused");
-    assert_eq!(result.map_err(log_error("test_context", 500)), Err(500));
+    let mut mapped = None;
+    captured(|| {
+        let result: Result<(), &str> = Err("connection refused");
+        mapped = Some(result.map_err(log_error("test_context", 500)));
+    });
+    assert_eq!(mapped, Some(Err(500)));
 }
 
 #[test]

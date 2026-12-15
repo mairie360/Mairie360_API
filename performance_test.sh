@@ -10,6 +10,13 @@
 COMPOSE_FILE="docker-compose-performance.yml"
 SERVICE_NAME="k6-perf-test"
 
+# Modules to test, chosen before anything is built so that an unknown name fails at once (see the
+# loop below).
+# shellcheck source=scripts/modules.sh
+source "$(dirname "$0")/scripts/modules.sh" || exit 1
+MODULES="$(select_modules "${PERF_MODULES:-}")" || exit 1
+echo "==> k6 modules: $(echo "$MODULES" | tr '\n' ' ')"
+
 if [ -z "${IMAGE_REF:-}" ]; then
     echo "==> [0/4] IMAGE_REF is empty: building mairie360-api:local from development.Dockerfile..."
     IMAGE_REF="mairie360-api:local"
@@ -61,8 +68,9 @@ echo "==> Stack pinned to $CPUS CPUs (PERF_CPUS=$PERF_CPUS)"
 
 # One module at a time: each gets a fresh stack seeded with its own volume (init-perf/<module>.sql)
 # and a k6 run of its handlers only, so that Postgres and k6 never hold the load of every module at
-# once. PERF_MODULES narrows the list (e.g. `PERF_MODULES="core" ./performance_test.sh`).
-MODULES="${PERF_MODULES:-server core project calendar message elearning}"
+# once. The modules are those of tests/modules.json (scripts/modules.sh); TEST_MODULES narrows the
+# list (e.g. `TEST_MODULES=core ./performance_test.sh`, one module per job of the CI matrix,
+# MAIR-1406), as PERF_MODULES still does locally.
 EXIT_CODE=0
 FAILED=""
 for K6_MODULE in $MODULES; do
