@@ -33,7 +33,6 @@ mod second_factor;
 mod session_roles;
 mod sessions_logout;
 mod single_role;
-mod telemetry;
 mod transactions;
 mod user_phone;
 mod user_preferences;
