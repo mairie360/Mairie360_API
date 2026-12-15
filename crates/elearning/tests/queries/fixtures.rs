@@ -341,3 +341,36 @@ pub async fn count_rows(db: &SmartDatabase, table: &str, course_id: i32) -> i64 
     .await
     .expect("failed to count the test rows")
 }
+
+#[derive(serde::Deserialize)]
+struct CompleteMany {
+    params: Vec<QueryParam>,
+}
+
+impl ApiRequestDto for CompleteMany {
+    fn query_sql(&self) -> &'static str {
+        "WITH created AS ( \
+            INSERT INTO courses (title, description) \
+            SELECT $3 || ' ' || n, 'Description' FROM generate_series(1, $2) n RETURNING id) \
+         INSERT INTO user_courses (user_id, course_id, status, started_at, completed_at) \
+         SELECT $1, id, 'completed', now(), now() FROM created"
+    }
+
+    fn query_params(&self) -> &[QueryParam] {
+        &self.params
+    }
+}
+
+/// Creates `count` courses titled `<prefix> <n>` and records them all completed by `user_id`
+/// now, in one statement (for the caps of the yearly attestations).
+pub async fn complete_many(db: &SmartDatabase, user_id: i32, count: i32, prefix: &str) {
+    db.execute(CompleteMany {
+        params: vec![
+            QueryParam::I32(user_id),
+            QueryParam::I32(count),
+            QueryParam::Text(prefix.to_string()),
+        ],
+    })
+    .await
+    .expect("failed to complete the test courses");
+}
