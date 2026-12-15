@@ -120,8 +120,8 @@ async fn trigger_get_chat(
                    **`chat`** is the chat as the list shows it (`GET /api/v1/chats/`): `name` to display (the other \
                    participant's full name for a direct chat), `kind`, `contact_id`, `member_count` and the caller's \
                    `unread_count`. Together with `GET /api/v1/chats/{chat_id}/users/` for the members' names, it is all \
-                   that is needed to open a chat. For an administrator who is not a participant of a direct chat, \
-                   `name` holds both names and `contact_id` is `null`.\n\n\
+                   that is needed to open a chat. A direct chat is private to its two participants: an administrator \
+                   who is not one of them gets the same `404` as for an unknown chat.\n\n\
                    **Quotes:** a message that answers another has its `citation` id and a `quoted` object (author and \
                    first 100 characters, `deleted: false`), also when the quoted message is older than the page. Once \
                    the quoted message is deleted, `citation` stays and `quoted` is `{ id, deleted: true }`, \
@@ -193,7 +193,7 @@ async fn trigger_get_chat(
         ),
         (
             status = 404,
-            description = "No chat matches `chat_id`, or the caller is neither one of its members nor an administrator (both cases are deliberately indistinguishable).",
+            description = "No chat matches `chat_id`, or the caller is neither one of its members nor an administrator (never for a direct chat the administrator is not in) (both cases are deliberately indistinguishable).",
             body = String,
             content_type = "text/plain",
             example = json!("Unknown chat.")
