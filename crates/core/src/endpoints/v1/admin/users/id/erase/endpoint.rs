@@ -153,9 +153,11 @@ async fn erase_user(
 #[post("/erase")]
 pub async fn admin_erase_user(
     _: AdminUser,
+    // Before the application data: an id that does not parse answers its documented `400`,
+    // whatever the configuration of the module.
+    path: web::Path<u64>,
     state: web::Data<AppState>,
     compliance: web::Data<ComplianceErasure>,
-    path: web::Path<u64>,
 ) -> Result<impl Responder, EraseUserError> {
     let (status, erased) = erase_user(&state, &compliance, path.into_inner()).await?;
     Ok(HttpResponse::build(status).json(erased))
