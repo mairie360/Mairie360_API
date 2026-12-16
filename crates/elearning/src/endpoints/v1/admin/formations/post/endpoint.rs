@@ -2,7 +2,7 @@ use actix_web::http::StatusCode;
 use actix_web::{post, web, HttpResponse, Responder, ResponseError};
 use mairie360_api_lib::database::db_interface::id_from_sql;
 use mairie360_api_lib::error::ApiLibError;
-use mairie360_api_lib::security::AuthenticatedUser;
+use mairie360_api_lib::security::AdminUser;
 use mairie360_api_lib::smart_db::SmartTransaction;
 use mairie360_api_lib::state::AppState;
 
@@ -177,7 +177,7 @@ async fn trigger_create_formation(
         ),
         (
             status = 403,
-            description = "The caller is authenticated but is not an admin (checked by `AdminMiddleware` before the handler runs).",
+            description = "The caller is authenticated but is not an admin (checked by `AdminMiddleware`, and by the `AdminUser` extractor of the handler).",
             body = String,
             content_type = "text/plain",
             example = json!("Forbidden: User is not an admin.")
@@ -205,7 +205,7 @@ async fn trigger_create_formation(
 #[post("/")]
 pub async fn create_formation(
     state: web::Data<AppState>,
-    _: AuthenticatedUser,
+    _: AdminUser,
     body: ValidatedJson<CourseBody>,
 ) -> Result<impl Responder, CreateFormationError> {
     let created = trigger_create_formation(state, body.into_inner()).await?;
