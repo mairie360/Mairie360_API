@@ -5,6 +5,8 @@ pub mod fake_resend;
 mod get_raw_pool;
 pub use get_raw_pool::get_raw_pool;
 pub mod acl_redis;
+#[allow(dead_code)]
+pub mod compliance;
 pub mod password_check;
 pub mod roles;
 pub mod session_tokens;

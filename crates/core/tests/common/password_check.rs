@@ -80,6 +80,34 @@ impl PasswordChecker for StoredPasswordChecker {
     }
 }
 
+/// Checks like the stored checker, but each call of the reuse check first waits up to two
+/// seconds for `parties` calls to reach it (MAIR-1475): concurrent password changes then all
+/// pass their checks before any of them writes, unless the change serializes them.
+struct RendezvousChecker {
+    inner: StoredPasswordChecker,
+    barrier: Arc<tokio::sync::Barrier>,
+}
+
+#[async_trait::async_trait]
+impl PasswordChecker for RendezvousChecker {
+    async fn is_password_of(
+        &self,
+        user_id: u64,
+        password: &str,
+    ) -> Result<bool, PasswordCheckError> {
+        self.inner.is_password_of(user_id, password).await
+    }
+
+    async fn is_password_reused(
+        &self,
+        user_id: u64,
+        password: &str,
+    ) -> Result<bool, PasswordCheckError> {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), self.barrier.wait()).await;
+        self.inner.is_password_reused(user_id, password).await
+    }
+}
+
 /// Checks the current password like the stored checker, but says every new password was used.
 struct AlwaysReusedChecker(StoredPasswordChecker);
 
@@ -183,4 +211,13 @@ pub async fn reuse_unavailable_password_check() -> web::Data<PasswordCheck> {
     web::Data::new(PasswordCheck::new(Arc::new(ReuseUnavailableChecker(
         StoredPasswordChecker { pool },
     ))))
+}
+
+/// A password check whose reuse check waits for `parties` concurrent calls (MAIR-1475).
+pub async fn rendezvous_password_check(parties: usize) -> web::Data<PasswordCheck> {
+    let pool = get_raw_pool(own_db_url().await).await;
+    web::Data::new(PasswordCheck::new(Arc::new(RendezvousChecker {
+        inner: StoredPasswordChecker { pool },
+        barrier: Arc::new(tokio::sync::Barrier::new(parties)),
+    })))
 }
