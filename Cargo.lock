@@ -180,7 +180,7 @@ dependencies = [
  "actix-utils",
  "futures-core",
  "http 0.2.12",
- "http 1.4.0",
+ "http 1.6.0",
  "impl-more",
  "pin-project-lite",
  "tokio",
@@ -504,7 +504,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16e2cdb6d5ed835199484bb92bb8b3edd526effe995c61732580439c1a67e2e9"
 dependencies = [
  "base64 0.22.1",
- "http 1.4.0",
+ "http 1.6.0",
  "log",
  "rustls",
  "serde",
@@ -611,7 +611,7 @@ dependencies = [
  "axum-core",
  "bytes",
  "futures-util",
- "http 1.4.0",
+ "http 1.6.0",
  "http-body",
  "http-body-util",
  "itoa",
@@ -635,7 +635,7 @@ checksum = "08c78f31d7b1291f7ee735c1c6780ccde7785daae9a9206026862dab7d8792d1"
 dependencies = [
  "bytes",
  "futures-core",
- "http 1.4.0",
+ "http 1.6.0",
  "http-body",
  "http-body-util",
  "mime",
@@ -747,7 +747,7 @@ dependencies = [
  "glob",
  "hex",
  "home",
- "http 1.4.0",
+ "http 1.6.0",
  "http-body-util",
  "hyper",
  "hyper-named-pipe",
@@ -2226,7 +2226,7 @@ dependencies = [
  "fnv",
  "futures-core",
  "futures-sink",
- "http 1.4.0",
+ "http 1.6.0",
  "indexmap 2.13.0",
  "slab",
  "tokio",
@@ -2372,9 +2372,9 @@ dependencies = [
 
 [[package]]
 name = "http"
-version = "1.4.0"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3ba2a386d7f85a81f119ad7498ebe444d2e22c2af0b86b069416ace48b3311a"
+checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
 dependencies = [
  "bytes",
  "itoa",
@@ -2387,7 +2387,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1efedce1fb8e6913f23e0c92de8e62cd5b772a67e7b3946df930a62566c93184"
 dependencies = [
  "bytes",
- "http 1.4.0",
+ "http 1.6.0",
 ]
 
 [[package]]
@@ -2398,7 +2398,7 @@ checksum = "b021d93e26becf5dc7e1b75b1bed1fd93124b374ceb73f43d4d4eafec896a64a"
 dependencies = [
  "bytes",
  "futures-core",
- "http 1.4.0",
+ "http 1.6.0",
  "http-body",
  "pin-project-lite",
 ]
@@ -2438,7 +2438,7 @@ dependencies = [
  "futures-channel",
  "futures-core",
  "h2 0.4.19",
- "http 1.4.0",
+ "http 1.6.0",
  "http-body",
  "httparse",
  "httpdate",
@@ -2470,7 +2470,7 @@ version = "0.27.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3c93eb611681b207e1fe55d5a71ecf91572ec8a6705cdb6857f7d8d5242cf58"
 dependencies = [
- "http 1.4.0",
+ "http 1.6.0",
  "hyper",
  "hyper-util",
  "rustls",
@@ -2520,7 +2520,7 @@ dependencies = [
  "bytes",
  "futures-channel",
  "futures-util",
- "http 1.4.0",
+ "http 1.6.0",
  "http-body",
  "hyper",
  "ipnet",
@@ -3474,7 +3474,7 @@ name = "object_storage"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "http 1.4.0",
+ "http 1.6.0",
  "mairie360_api_lib",
  "rust-s3",
  "serial_test",
@@ -3558,7 +3558,7 @@ checksum = "302249bd8ee804789faaa7b5b2cbf79bc61cb864714079c644e3828af5b7e811"
 dependencies = [
  "async-trait",
  "bytes",
- "http 1.4.0",
+ "http 1.6.0",
  "opentelemetry",
  "reqwest 0.13.5",
 ]
@@ -3569,7 +3569,7 @@ version = "0.33.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0756af24841e367128ef31c831999937b8b5c5197d47914590d8f4e2e88c2e1a"
 dependencies = [
- "http 1.4.0",
+ "http 1.6.0",
  "httpdate",
  "opentelemetry",
  "opentelemetry-http",
@@ -4380,7 +4380,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
- "http 1.4.0",
+ "http 1.6.0",
  "http-body",
  "http-body-util",
  "hyper",
@@ -4424,7 +4424,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "h2 0.4.19",
- "http 1.4.0",
+ "http 1.6.0",
  "http-body",
  "http-body-util",
  "hyper",
@@ -4549,7 +4549,7 @@ dependencies = [
  "futures-util",
  "hex",
  "hmac 0.12.1",
- "http 1.4.0",
+ "http 1.6.0",
  "log",
  "maybe-async",
  "md5",
@@ -5537,7 +5537,7 @@ dependencies = [
  "etcetera",
  "ferroid",
  "futures",
- "http 1.4.0",
+ "http 1.6.0",
  "itertools 0.15.0",
  "log",
  "memchr",
@@ -5801,7 +5801,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "h2 0.4.19",
- "http 1.4.0",
+ "http 1.6.0",
  "http-body",
  "http-body-util",
  "hyper",
@@ -5858,7 +5858,7 @@ dependencies = [
  "bitflags 2.11.0",
  "bytes",
  "futures-util",
- "http 1.4.0",
+ "http 1.6.0",
  "http-body",
  "pin-project-lite",
  "tower",
