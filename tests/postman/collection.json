@@ -45146,7 +45146,10 @@
                       "    const steps = pm.response.json();",
                       "    pm.expect(steps.map((s) => s.step)).to.include.members(['resend', 'database', 's3', 'redis', 'backup_key']);",
                       "    steps.forEach((s) => pm.expect(s.status, s.step).to.eql('done'));",
-                      "});"
+                      "});",
+                      "// Local variables last for the whole newman run: end the opt-out here, the request test",
+                      "// runs after the collection test that read it.",
+                      "pm.variables.unset('openapi_contract');"
                     ]
                   }
                 }
@@ -45191,7 +45194,10 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test('Status is 404: no step was recorded', () => pm.response.to.have.status(404));"
+                      "pm.test('Status is 404: no step was recorded', () => pm.response.to.have.status(404));",
+                      "// Local variables last for the whole newman run: end the opt-out here, the request test",
+                      "// runs after the collection test that read it.",
+                      "pm.variables.unset('openapi_contract');"
                     ]
                   }
                 }
