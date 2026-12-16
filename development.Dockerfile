@@ -36,5 +36,11 @@ COPY --chown=dev:dev crates ./crates
 # this, cargo keeps those empty libraries and the first build fails on every module.
 RUN touch src/main.rs src/lib.rs crates/*/src/lib.rs
 
+# glibc serves the 19 MiB argon2 buffers (password and backup-code hashes) from its per-thread
+# arenas once it raised its mmap threshold, and keeps them when they are freed: under the k6 `core`
+# load the API grew to 439 MiB and was OOM-killed under its 384 MiB limit. A fixed threshold (which
+# also turns off the dynamic one) maps every allocation above 128 KiB on its own and gives it back
+# to the system when it is freed: the same run peaked at 135 MiB.
+ENV MALLOC_MMAP_THRESHOLD_=131072
 EXPOSE 3000
 CMD ["/usr/local/bin/entrypoint.sh"]

@@ -159,3 +159,22 @@ fn mair_1233_sources_are_touched_after_the_dependency_cache() {
         );
     }
 }
+
+/// glibc keeps the argon2 buffers it served from its arenas once they are freed: with its dynamic
+/// mmap threshold the API grew past its 384 MiB limit under the k6 `core` load and was OOM-killed.
+/// Both images fix the threshold so that every large allocation is given back when it is freed.
+#[test]
+fn both_images_give_large_allocations_back_to_the_system() {
+    for name in ["Dockerfile", "development.Dockerfile"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        let content = std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
+        let stage = runtime_stage(&content);
+        assert!(
+            stage
+                .iter()
+                .any(|line| line == "ENV MALLOC_MMAP_THRESHOLD_=131072"),
+            "{name}: the runtime stage must set ENV MALLOC_MMAP_THRESHOLD_=131072"
+        );
+    }
+}
