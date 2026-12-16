@@ -204,14 +204,15 @@ async fn mair_1418_the_reuse_check_presents_the_service_secret_and_reads_the_res
         check.is_password_reused(7, "N3w-secret-password").await,
         Ok(true)
     );
-    let calls = seen.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0.as_deref(), Some(TOKEN));
-    assert_eq!(
-        calls[0].1,
-        serde_json::json!({"user_id": 7, "password": "N3w-secret-password"})
-    );
-    drop(calls);
+    {
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0.as_deref(), Some(TOKEN));
+        assert_eq!(
+            calls[0].1,
+            serde_json::json!({"user_id": 7, "password": "N3w-secret-password"})
+        );
+    }
     assert_eq!(reused_answer(200, r#"{"reused":false}"#).await, Ok(false));
 }
 

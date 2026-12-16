@@ -9,8 +9,12 @@
 //! - A group chat is deleted by its creator (while still a member), an administrator or anyone
 //!   `check_access` grants `delete` on the conversation, and with its last member. A direct chat
 //!   is deleted by an administrator or `check_access`, and once both participants have hidden it.
-//! - Administrators may read and moderate any chat: read it, list its members, manage the members
-//!   of a group chat, delete any message (logged in `messaging_moderation_log`) and delete the chat.
+//! - Administrators may read and moderate any **group** chat: read it, list its members, manage its
+//!   members, delete any message (logged in `messaging_moderation_log`) and delete the chat. Each
+//!   such access by an administrator who is not a member writes an `AUDIT` line.
+//! - A **direct** chat stays private to its two participants: an administrator who is not one of
+//!   them gets the answer of an unknown chat on every route but its deletion (moderation, logged in
+//!   `messaging_moderation_log`, which reveals none of its content).
 //!
 //! A caller who may not see the chat gets the same answer as for an unknown chat, so the routes
 //! never reveal that a chat exists.
@@ -92,7 +96,7 @@ pub async fn require_chat_access(
             unexpected("chat access", e);
             AccessDenied::DatabaseError
         })?;
-    role_of(access)
+    role_of(access, chat_id, user_id)
 }
 
 /// Same as [`require_chat_access`] inside the transaction `tx` of a write: the chat and the
@@ -102,7 +106,11 @@ pub async fn require_chat_access_in(
     chat_id: u64,
     user_id: u64,
 ) -> Result<ChatRole, AccessDenied> {
-    role_of(chat_access_in(tx, chat_id, user_id).await?)
+    role_of(
+        chat_access_in(tx, chat_id, user_id).await?,
+        chat_id,
+        user_id,
+    )
 }
 
 /// What `user_id` is in chat `chat_id`, read inside the transaction `tx` of a write with the same
@@ -137,9 +145,24 @@ pub async fn commit(tx: SmartTransaction) -> Result<(), AccessDenied> {
     })
 }
 
-fn role_of(access: ChatAccess) -> Result<ChatRole, AccessDenied> {
-    if !access.chat_exists || !(access.is_member || access.is_admin) {
+/// Whether the caller may see the chat: a member, or an administrator when the chat is a group
+/// chat. A direct chat is never opened to an administrator who is not one of its participants.
+const fn may_see(access: &ChatAccess) -> bool {
+    access.chat_exists && (access.is_member || (access.is_admin && !access.is_direct))
+}
+
+fn role_of(access: ChatAccess, chat_id: u64, user_id: u64) -> Result<ChatRole, AccessDenied> {
+    if !may_see(&access) {
         return Err(AccessDenied::NotFound);
+    }
+    if !access.is_member {
+        // An administrator reading or moderating a group chat they are not in: kept in the logs,
+        // the request span naming the route.
+        tracing::warn!(
+            admin_id = user_id,
+            chat_id,
+            "AUDIT: group chat accessed by an administrator who is not a member"
+        );
     }
     Ok(ChatRole {
         is_direct: access.is_direct,
@@ -179,5 +202,47 @@ pub async fn require_message_author_in(
         Ok(())
     } else {
         Err(MessageDenied::Forbidden)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{role_of, AccessDenied, ChatAccess};
+
+    fn access(is_direct: bool, is_member: bool, is_admin: bool) -> ChatAccess {
+        ChatAccess {
+            chat_exists: true,
+            is_direct,
+            is_member,
+            is_creator: false,
+            is_admin,
+        }
+    }
+
+    #[test]
+    fn mair_1310_an_administrator_never_sees_a_direct_chat_they_are_not_in() {
+        assert_eq!(
+            role_of(access(true, false, true), 1, 1),
+            Err(AccessDenied::NotFound)
+        );
+        assert!(role_of(access(true, true, true), 1, 1).is_ok());
+        assert!(role_of(access(true, true, false), 1, 1).is_ok());
+    }
+
+    #[test]
+    fn mair_1310_an_administrator_still_sees_a_group_chat() {
+        let role = role_of(access(false, false, true), 1, 1).unwrap();
+        assert!(role.is_admin && !role.is_member);
+        assert_eq!(
+            role_of(access(false, false, false), 1, 1),
+            Err(AccessDenied::NotFound)
+        );
+    }
+
+    #[test]
+    fn mair_1310_an_unknown_chat_stays_unknown() {
+        let mut unknown = access(false, false, true);
+        unknown.chat_exists = false;
+        assert_eq!(role_of(unknown, 1, 1), Err(AccessDenied::NotFound));
     }
 }

@@ -87,3 +87,76 @@ fn mair_812_load_test_has_one_handler_per_operation() {
         "the k6 scripts define these handlers twice (only the last one runs): {duplicated:?}"
     );
 }
+
+/// The handlers written in a `readHandlers` / `writeHandlers` map, as `(map, file, key)`. A map
+/// starts at `export const <map> = {` or `<map>: {` and ends at the first line closing it at the
+/// same indentation.
+fn handler_maps() -> Vec<(String, String, String)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<_> = std::fs::read_dir(root.join("k6"))
+        .expect("the k6 folder is readable")
+        .map(|entry| entry.expect("k6 entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "js"))
+        .collect();
+    files.push(root.join("load-test.js"));
+    let mut found = Vec::new();
+    for path in files {
+        let script = std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let mut open: Option<(String, usize)> = None;
+        for line in script.lines() {
+            let indent = line.len() - line.trim_start().len();
+            let trimmed = line.trim();
+            if let Some((_, start)) = &open {
+                if indent == *start && trimmed.starts_with('}') {
+                    open = None;
+                    continue;
+                }
+            }
+            if open.is_none() {
+                for map in ["readHandlers", "writeHandlers"] {
+                    if trimmed == format!("export const {map} = {{")
+                        || trimmed == format!("{map}: {{")
+                    {
+                        open = Some((map.to_string(), indent));
+                    }
+                }
+                continue;
+            }
+            let Some(quote) = trimmed.chars().next().filter(|c| matches!(c, '\'' | '"')) else {
+                continue;
+            };
+            let Some((key, rest)) = trimmed[1..].split_once(quote) else {
+                continue;
+            };
+            let method = key.split(' ').next().unwrap_or_default();
+            if rest.starts_with(':') && METHODS.contains(&method) {
+                let map = open
+                    .as_ref()
+                    .map(|(map, _)| map.clone())
+                    .unwrap_or_default();
+                found.push((map, name.clone(), key.to_string()));
+            }
+        }
+    }
+    found
+}
+
+/// `load-test.js` runs the GET operations from `readHandlers` and the others from
+/// `writeHandlers`: a handler in the other map is never run, and k6 aborts at init on an
+/// operation without a handler (the download of an attachment, written in `writeHandlers`).
+#[test]
+fn every_handler_is_in_the_map_of_its_method() {
+    let maps = handler_maps();
+    assert!(maps.iter().any(|(map, _, _)| map == "readHandlers"));
+    assert!(maps.iter().any(|(map, _, _)| map == "writeHandlers"));
+    let misplaced: Vec<_> = maps
+        .iter()
+        .filter(|(map, _, key)| (map == "readHandlers") != key.starts_with("GET "))
+        .collect();
+    assert!(
+        misplaced.is_empty(),
+        "these handlers are in a map load-test.js never runs for their method: {misplaced:?}"
+    );
+}

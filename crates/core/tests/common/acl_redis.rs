@@ -1,10 +1,10 @@
 //! Redis enforcing the Deploiment chart's exact ACL (MAIR-267). Local copy of
-//! `mairie360_api_lib::test_setup::redis_setup::start_acl_redis_container` (unreleased lib):
-//! switch to it when the lib is bumped.
+//! `mairie360_api_lib::test_setup::redis_setup::start_acl_redis_container`; the container types
+//! come from the lib (`test_setup::testcontainers`), the API has no testcontainers of its own.
 
-use testcontainers::core::{ContainerPort, WaitFor};
-use testcontainers::runners::AsyncRunner;
-use testcontainers::{ContainerAsync, GenericImage, ImageExt};
+use mairie360_api_lib::test_setup::testcontainers::core::{ContainerPort, WaitFor};
+use mairie360_api_lib::test_setup::testcontainers::runners::AsyncRunner;
+use mairie360_api_lib::test_setup::testcontainers::{ContainerAsync, GenericImage, ImageExt};
 
 pub const ACL_PASSWORD: &str = "acl-test-password";
 

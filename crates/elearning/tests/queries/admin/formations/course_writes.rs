@@ -41,6 +41,9 @@ fn link(title: &str, sort_order: i32) -> FileFields {
         is_required: false,
         sort_order,
         url: Some("https://example.org/link".to_string()),
+        file_key: None,
+        file_name: None,
+        file_size_bytes: None,
     }
 }
 

@@ -29,5 +29,8 @@ pub fn config(cfg: &mut web::ServiceConfig) {
 /// The module inside the single API, to configure in the server's `/api/v1` scope: bound to the
 /// states of `module` (see [`crate::MessageModule`]), or to those of the application without one.
 pub fn mount(cfg: &mut web::ServiceConfig, module: Option<&crate::MessageModule>) {
-    v1::mount(cfg, module.map(|module| (&module.state, &module.realtime)));
+    v1::mount(
+        cfg,
+        module.map(|module| (&module.state, &module.realtime, module.storage.as_ref())),
+    );
 }

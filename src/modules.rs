@@ -14,7 +14,8 @@ pub struct ModuleStates {
     pub calendar: web::Data<AppState>,
     /// Courses, their attachments, progress and certificates.
     pub elearning: elearning_api::ElearningModule,
-    /// Chats, messages and their realtime delivery.
+    /// Chats, messages (and their attachments, in the bucket of the ELearning module) and their
+    /// realtime delivery.
     pub message: message_api::MessageModule,
     /// Projects, tasks, statuses, templates and members.
     pub project: web::Data<AppState>,
@@ -28,12 +29,16 @@ impl ModuleStates {
     /// When the S3 configuration of the attachments is missing: the API refuses to start.
     #[must_use]
     pub fn from_state(state: &web::Data<AppState>, redis_url: &str) -> Self {
+        let elearning = elearning_api::ElearningModule::from_env(state.clone())
+            .unwrap_or_else(|error| panic!("S3 file storage of the ELearning module: {error}"));
+        // One bucket for the course files and the attachments of the messages.
+        let storage = elearning.storage.clone();
         Self {
             calendar: state.clone(),
-            elearning: elearning_api::ElearningModule::from_env(state.clone())
-                .unwrap_or_else(|error| panic!("S3 file storage of the ELearning module: {error}")),
+            elearning,
             // Also starts the relay and the listener of the WebSocket events.
-            message: message_api::MessageModule::start(state.clone(), redis_url),
+            message: message_api::MessageModule::start(state.clone(), redis_url)
+                .with_storage(storage),
             project: state.clone(),
         }
     }

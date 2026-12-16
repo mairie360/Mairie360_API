@@ -120,7 +120,7 @@ async fn trigger_add_users_to_chat(
                 "updated_at": "2026-09-16T09:20:00.120411Z", "deleted": false,
                 "kind": "system",
                 "system_event": { "action": "members_added", "actor_id": 1, "user_ids": [42, 51] },
-                "mentions": [], "mentions_everyone": false, "group_mentions": [], "links": [], "reactions": []
+                "mentions": [], "mentions_everyone": false, "group_mentions": [], "links": [], "reactions": [], "attachments": []
             } })
         ),
         (
@@ -146,7 +146,7 @@ async fn trigger_add_users_to_chat(
         ),
         (
             status = 404,
-            description = "No chat matches `chat_id`, or the caller is neither one of its members nor an administrator (both cases are deliberately indistinguishable).",
+            description = "No chat matches `chat_id`, or the caller is neither one of its members nor an administrator (never for a direct chat the administrator is not in) (both cases are deliberately indistinguishable).",
             body = String,
             content_type = "text/plain",
             example = json!("Unknown chat.")

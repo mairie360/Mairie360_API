@@ -7,18 +7,8 @@
 //!
 //! Rule: a log describes a request by its type and context, never by the value it received.
 
-use actix_web::middleware::Logger;
-
-/// The format of [`request_logger`]: client address, method, path (`%U`, without the query
-/// string), status, body size, duration in seconds.
-pub const REQUEST_LOG_FORMAT: &str = r#"%a "%{method}xi %U" %s %b %T"#;
-
-/// actix's `Logger` with [`REQUEST_LOG_FORMAT`]: wrap the app with it instead of
-/// `Logger::default()`.
-#[must_use]
-pub fn request_logger() -> Logger {
-    Logger::new(REQUEST_LOG_FORMAT).custom_request_replace("method", |req| req.method().to_string())
-}
+// Served by `mairie360_api_lib::request_log` since MAIR-1245 (the copy here was identical).
+pub use mairie360_api_lib::request_log::{request_logger, REQUEST_LOG_FORMAT};
 
 #[cfg(test)]
 mod tests {

@@ -183,7 +183,8 @@ async fn trigger_patch_message(
                 "mentions_everyone": false,
                 "group_mentions": [],
                 "links": [{ "kind": "project", "id": 12 }],
-                "reactions": [{ "emoji": "👍", "count": 1, "user_ids": [51] }]
+                "reactions": [{ "emoji": "👍", "count": 1, "user_ids": [51] }],
+                "attachments": []
             })
         ),
         (
@@ -209,7 +210,7 @@ async fn trigger_patch_message(
         ),
         (
             status = 404,
-            description = "No chat matches `chat_id`, or the caller is neither one of its members nor an administrator (both cases are deliberately indistinguishable, body `Unknown chat.`); or no live message with this id belongs to the chat: never written, written in another chat, or deleted (body `Unknown message.`).",
+            description = "No chat matches `chat_id`, or the caller is neither one of its members nor an administrator (never for a direct chat the administrator is not in) (both cases are deliberately indistinguishable, body `Unknown chat.`); or no live message with this id belongs to the chat: never written, written in another chat, or deleted (body `Unknown message.`).",
             body = String,
             content_type = "text/plain",
             example = json!("Unknown chat.")

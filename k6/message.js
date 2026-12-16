@@ -235,6 +235,17 @@ export const readHandlers = {
       'mention groups 200': (r) => r.status === 200 && Array.isArray(r.json('groups')),
     });
   },
+  // The download of an attachment, as the Admin in its write sandbox: the stack's storage receives
+  // nothing, so the file `setup()` signed stays pending and its download answers 404, which is what
+  // the coverage counts. A GET, so it lives here: `load-test.js` runs a GET of `writeHandlers` nowhere.
+  'GET /api/v1/chats/{chat_id}/attachments/{attachment_id}/': ({ request, data }) =>
+    check(
+      request({
+        path: { chat_id: data.writeChatId, attachment_id: data.pendingAttachmentId },
+        params: { responseCallback: http.expectedStatuses(404) },
+      }),
+      { "a pending attachment is nobody's download": (r) => r.status === 404 },
+    ),
 };
 
 export const streamHandlers = {
@@ -317,6 +328,21 @@ export const writeHandlers = {
     deleteMessage(data.writeChatId, messageId);
   },
 
+  // Attachments: signing writes a pending row the Admin never sends (no inverse route); the stack's
+  // storage signs locally and receives nothing, so a file is never downloadable here (the download
+  // is a read, in `readHandlers`).
+  'POST /api/v1/chats/{chat_id}/attachments/': ({ request, data }) =>
+    check(
+      request({
+        path: { chat_id: data.writeChatId },
+        body: { file_name: 'k6 compte rendu.pdf', content_type: 'application/pdf', size_bytes: 2048 },
+      }),
+      {
+        'sign attachment 200': (r) => r.status === 200,
+        'sign attachment gives a PUT': (r) => r.status === 200 && r.json('method') === 'PUT' && r.json('id') > 0,
+      },
+    ),
+
   // Read acknowledgement, on a chat of its own: the Admin posts a message and acknowledges it.
   'POST /api/v1/chats/{chat_id}/read/': ({ request }) => {
     const chatId = createChat('k6 acknowledge read', [MEMBER_ID]);
@@ -396,7 +422,8 @@ export const thresholds = {
 
 /**
  * The newest message of the hot chat (its page cursor), the latest change cursor of every busy
- * chat (where its members poll from) and the sandbox of the writes.
+ * chat (where its members poll from), the sandbox of the writes and a file signed in it that
+ * stays pending (the download read).
  */
 export function setup() {
   const page = fixture('GET', `/api/v1/chats/${HOT_CHAT_ID}/?limit=1`).json();
@@ -407,7 +434,12 @@ export function setup() {
     busyCursors[rank] = { since: history.next_since, sinceId: history.next_since_id };
   }
   const writeChatId = createChat('k6 write sandbox', [MEMBER_ID]);
-  return { hotNewestId, busyCursors, writeChatId, startedAt: new Date().toISOString() };
+  const pendingAttachmentId = fixture('POST', `/api/v1/chats/${writeChatId}/attachments/`, {
+    file_name: 'k6.pdf',
+    content_type: 'application/pdf',
+    size_bytes: 10,
+  }).json('id');
+  return { hotNewestId, busyCursors, writeChatId, pendingAttachmentId, startedAt: new Date().toISOString() };
 }
 
 export function teardown(data) {

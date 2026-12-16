@@ -106,6 +106,15 @@ operations:
     ownership: [creator, member, author]
     personal: [items.sender_id, items.content, items.first_name, items.last_name]
     note: "search inside one chat (MAIR-1155): messages, members, files (always empty)"
+  POST /api/v1/chats/{chat_id}/attachments/:
+    access: authenticated
+    ownership: [creator, member, author]
+    note: "signs the upload of a file for the chat: members only, an administrator who is not a member gets 403"
+  GET /api/v1/chats/{chat_id}/attachments/{attachment_id}/:
+    access: authenticated
+    ownership: [creator, member, author]
+    personal: [file_name]
+    note: "download URL of a file of a message of the chat: current members only, not a pending file nor one of a deleted message"
   GET /api/v1/chats/{chat_id}/mention-groups/:
     access: authenticated
     roles: [Admin]
