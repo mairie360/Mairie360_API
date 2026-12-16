@@ -14,6 +14,7 @@ pub mod mair_1150_admin;
 pub mod mair_1150_learner;
 pub mod mair_1216_admin_catalog;
 pub mod mair_1228_global_search;
+pub mod mair_1312_admin_extractor;
 pub mod mair_1322_uploads;
 pub mod mair_1323_uncompletion;
 pub mod mair_1339_certificates_cap;

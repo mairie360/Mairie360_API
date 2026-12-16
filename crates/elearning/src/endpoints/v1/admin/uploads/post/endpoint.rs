@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use actix_web::http::StatusCode;
 use actix_web::{post, web, HttpResponse, Responder, ResponseError};
-use mairie360_api_lib::security::AuthenticatedUser;
+use mairie360_api_lib::security::AdminUser;
 
 use crate::endpoints::v1::admin::uploads::key::{new_key, rule_for, safe_file_name};
 use crate::endpoints::v1::admin::uploads::post::view::{UploadBody, UploadView};
@@ -110,7 +110,7 @@ pub async fn trigger_create_upload(
         ),
         (
             status = 403,
-            description = "The caller is authenticated but is not an admin (checked by `AdminMiddleware` before the handler runs).",
+            description = "The caller is authenticated but is not an admin (checked by `AdminMiddleware`, and by the `AdminUser` extractor of the handler).",
             body = String,
             content_type = "text/plain",
             example = json!("Forbidden: User is not an admin.")
@@ -138,7 +138,7 @@ pub async fn trigger_create_upload(
 #[post("/")]
 pub async fn create_upload(
     storage: web::Data<dyn FileStorage>,
-    _: AuthenticatedUser,
+    _: AdminUser,
     body: ValidatedJson<UploadBody>,
 ) -> Result<impl Responder, CreateUploadError> {
     let upload = trigger_create_upload(storage.get_ref(), &body.into_inner()).await?;
