@@ -595,7 +595,13 @@ async fn mair_811_rename_a_passkey() {
 
 const OPTIONS: &str = "/api/v1/user/me/passkeys/options/";
 
+// The ceremonies live in the Redis every test shares, keyed by user id (`passkey_register/<id>`),
+// and every test's database is a copy of one template, so the first account of each test has the
+// same id. A test that starts a registration therefore runs in the serial group of the other
+// passkey tests, or it replaces or spends their challenge.
+
 #[actix_web::test]
+#[serial(fake_resend)]
 async fn mair_1286_a_session_jwt_alone_never_starts_a_passkey_registration() {
     let env = env().await;
     let app = init_app!(env.state, env.passkeys);
@@ -653,6 +659,7 @@ async fn mair_1286_a_session_jwt_alone_never_starts_a_passkey_registration() {
 }
 
 #[actix_web::test]
+#[serial(fake_resend)]
 async fn mair_1286_an_unanswered_password_check_starts_nothing() {
     let env = env().await;
     let app = init_app!(
@@ -668,6 +675,7 @@ async fn mair_1286_an_unanswered_password_check_starts_nothing() {
 }
 
 #[actix_web::test]
+#[serial(fake_resend)]
 async fn mair_1286_a_totp_code_starts_the_registration_once() {
     let env = env().await;
     let app = init_app!(env.state, env.passkeys);
