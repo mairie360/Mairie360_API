@@ -6,10 +6,16 @@
 //!
 //! Requests send the number as typed, in national format (`06 12 34 56 78`) or in E.164
 //! (`+33612345678`), with its country; it is validated against the numbering plan of that
-//! country. Responses give the E.164 form, ready to display or dial, next to the country.
+//! country. A national number sent without its country is read as French (MAIR-1418, like the
+//! legacy trigger of Database v1.10.0): the platform serves French town halls and the
+//! administration form has no country field. Responses give the E.164 form, ready to display or
+//! dial, next to the country.
 
 use phonenumber::country::Id;
 use phonenumber::{Mode, PhoneNumber};
+
+/// Country of a national number sent without `phone_country` (MAIR-1418).
+pub const DEFAULT_COUNTRY: &str = "FR";
 
 /// Longest number accepted as typed (spaces, dots, dashes and parentheses included).
 pub const MAX_PHONE_INPUT_LENGTH: usize = 32;
@@ -37,7 +43,7 @@ impl Phone {
     ///
     /// The country of the number wins over the one picked when they differ but share the same
     /// calling code (`+262 692…` picked as `FR` is stored `RE`). A number in E.164 needs no
-    /// country.
+    /// country; a national number without a country is read as French ([`DEFAULT_COUNTRY`]).
     ///
     /// # Errors
     ///
@@ -53,9 +59,7 @@ impl Phone {
         let country = match country {
             Some(country) => Some(parse_country(country)?),
             None if number.starts_with('+') => None,
-            None => {
-                return Err("needs `phone_country` unless it is written in E.164 (`+33612345678`)")
-            }
+            None => Some(parse_country(DEFAULT_COUNTRY)?),
         };
         let parsed = phonenumber::parse(country, number)
             .map_err(|_| "is not a phone number of the selected country")?;
@@ -147,6 +151,13 @@ mod tests {
         assert_eq!(parse(Some("FR"), "06.12.34.56.78"), french);
         assert_eq!(parse(Some("FR"), "+33 6 12 34 56 78"), french);
         assert_eq!(parse(None, "+33612345678"), french);
+        // MAIR-1418: a national number without its country is French.
+        assert_eq!(parse(None, "0612345678"), french);
+        assert_eq!(
+            parse(None, "06 11 22 33 44"),
+            Ok(("FR".to_string(), "611223344".to_string()))
+        );
+
         assert_eq!(
             parse(Some("BE"), "0470 12 34 56"),
             Ok(("BE".to_string(), "470123456".to_string()))
@@ -176,9 +187,11 @@ mod tests {
     fn refused_numbers() {
         for (country, number) in [
             (Some("FR"), "0612"),
+            (None, "0612"),
+            // A British national number is not a French one.
+            (None, "020 7946 0958"),
             (Some("FR"), "06123456789012"),
             (Some("FR"), "0012345678"),
-            (None, "0612345678"),
             (Some("fr"), "0612345678"),
             (Some("ZZ"), "0612345678"),
             (Some("FRA"), "0612345678"),

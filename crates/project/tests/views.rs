@@ -473,6 +473,7 @@ fn history_row(action: &str, changes: Option<serde_json::Value>) -> TaskHistoryR
         author_id: Some(42),
         author_name: Some("Jean Dupont".to_string()),
         created_at: "2026-09-15T10:04:00.000Z".to_string(),
+        assignee_names: None,
     }
 }
 
@@ -480,12 +481,26 @@ fn history_row(action: &str, changes: Option<serde_json::Value>) -> TaskHistoryR
 fn history_labels_are_generated_from_action_and_changes() {
     let created: TaskHistoryEntry = history_row("task_created", None).into();
     assert_eq!(created.id, "history-8");
-    assert_eq!(created.label, "Task created");
+    assert_eq!(created.label, "Tâche créée");
+    assert!(created.details.is_empty());
     assert_eq!(created.author.id, "user-42");
     assert_eq!(created.author.name, "Jean Dupont");
 
+    // An entry older than MAIR-566: the categories, in French.
     let status: TaskHistoryEntry = history_row("status_changed", None).into();
-    assert_eq!(status.label, "Status changed: todo → in_progress");
+    assert_eq!(status.label, "Statut : À faire → En cours");
+
+    // The project statuses win over the categories.
+    let named: TaskHistoryEntry = history_row(
+        "status_changed",
+        Some(serde_json::json!({
+            "status": { "from": "todo", "to": "completed" },
+            "status_name": { "from": "Nouveau", "to": "Publié" }
+        })),
+    )
+    .into();
+    assert_eq!(named.label, "Statut : Nouveau → Publié");
+    assert_eq!(named.details[0].from.as_deref(), Some("Nouveau"));
 
     let updated: TaskHistoryEntry = history_row(
         "task_updated",
@@ -495,7 +510,81 @@ fn history_labels_are_generated_from_action_and_changes() {
         })),
     )
     .into();
-    assert_eq!(updated.label, "Task updated: title, fields");
+    assert_eq!(
+        updated.label,
+        "Titre : « A » → « B » · Champs personnalisés modifiés"
+    );
+}
+
+/// MAIR-1418 (ATP F31): the label of a change gives the field in French with its old and new
+/// values, and `details` lists them one by one.
+#[test]
+fn mair_1418_history_labels_give_the_old_and_new_values_in_french() {
+    let mut row = history_row(
+        "task_updated",
+        Some(serde_json::json!({
+            "priority": { "from": "medium", "to": "high" },
+            "due_date": { "from": "2026-10-12T00:00:00Z", "to": "2026-10-30T00:00:00Z" },
+            "start_date": { "from": null, "to": "2026-10-01T00:00:00" },
+            "assigned_to": { "from": 12, "to": 13 },
+            "description": { "from": "Old", "to": "New" }
+        })),
+    );
+    row.assignee_names = Some(serde_json::json!({ "from": "Jean Dupont", "to": null }));
+    let entry: TaskHistoryEntry = row.into();
+    assert_eq!(
+        entry.label,
+        "Description modifiée · Priorité : Moyenne → Haute · Date de début : aucune → 01/10/2026 \
+         · Échéance : 12/10/2026 → 30/10/2026 · Responsable : Jean Dupont → Agent n° 13"
+    );
+    let details: Vec<(&str, &str, Option<&str>, Option<&str>)> = entry
+        .details
+        .iter()
+        .map(|change| {
+            (
+                change.field.as_str(),
+                change.label.as_str(),
+                change.from.as_deref(),
+                change.to.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        details,
+        vec![
+            ("description", "Description", None, None),
+            ("priority", "Priorité", Some("Moyenne"), Some("Haute")),
+            ("start_date", "Date de début", None, Some("01/10/2026")),
+            (
+                "due_date",
+                "Échéance",
+                Some("12/10/2026"),
+                Some("30/10/2026")
+            ),
+            (
+                "assigned_to",
+                "Responsable",
+                Some("Jean Dupont"),
+                Some("Agent n° 13")
+            ),
+        ]
+    );
+    // The raw values stay in `changes`.
+    assert_eq!(
+        entry.changes.unwrap()["priority"],
+        serde_json::json!({ "from": "medium", "to": "high" })
+    );
+
+    // Unassigned, and a change of nothing tracked.
+    let unassigned: TaskHistoryEntry = history_row(
+        "task_updated",
+        Some(serde_json::json!({ "assigned_to": { "from": 12, "to": null } })),
+    )
+    .into();
+    assert_eq!(unassigned.label, "Responsable : Agent n° 12 → personne");
+    let nothing: TaskHistoryEntry = history_row("task_updated", Some(serde_json::json!({}))).into();
+    assert_eq!(nothing.label, "Tâche modifiée");
+    assert!(nothing.details.is_empty());
 }
 
 #[test]

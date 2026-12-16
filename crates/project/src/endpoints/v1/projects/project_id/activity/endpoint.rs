@@ -92,11 +92,13 @@ async fn trigger_get_project_activity(
          example = json!({ "items": [
              { "kind": "comment", "id": 31, "task_id": null, "task_title": null, "author_id": 42,
                "author_name": "Jean Dupont", "message": "The tender closes on Friday.", "changes": null,
-               "label": "Comment", "created_at": "2026-11-21T09:30:00.000Z" },
+               "label": "Commentaire", "details": [], "created_at": "2026-11-21T09:30:00.000Z" },
              { "kind": "status_changed", "id": 8, "task_id": 77, "task_title": "Consult the residents",
                "author_id": 51, "author_name": "Amina Bensaïd", "message": null,
                "changes": { "status": { "from": "todo", "to": "in_progress" } },
-               "label": "Status changed: À faire → En cours", "created_at": "2026-11-20T15:04:00.000Z" }
+               "label": "Statut : À faire → En cours",
+               "details": [{ "field": "status", "label": "Statut", "from": "À faire", "to": "En cours" }],
+               "created_at": "2026-11-20T15:04:00.000Z" }
          ], "total": 2 })),
         (status = 400, description = "A URL segment is not an integer, or `limit` / `offset` is not a non-negative integer.",
          body = String, content_type = "text/plain", example = json!("Path deserialize error: can not parse `abc` to a u64")),

@@ -23,14 +23,14 @@ pub struct PatchMeView {
     #[schema(max_length = 320, format = Email, example = "jean.dupont@mairie360.fr")]
     email: Option<String>,
     /// New phone number, as typed: national format (`06 12 34 56 78`, digits, spaces, `.`, `-`,
-    /// `(`, `)`) with `phone_country`, or E.164 (`+33612345678`, `phone_country` optional). It
+    /// `(`, `)`) with `phone_country` (`FR` when absent), or E.164 (`+33612345678`, `phone_country` optional). It
     /// must be a valid number of that country. Absent keeps the stored phone; `null` or `""`
     /// removes it.
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<String>, max_length = 32, example = "06 12 34 56 78")]
     phone: Option<Option<String>>,
-    /// ISO 3166-1 alpha-2 code of the country `phone` is typed for (`FR`, `BE`...). Required with
-    /// a national number, refused without `phone`. The stored country is the number's own: a
+    /// ISO 3166-1 alpha-2 code of the country `phone` is typed for (`FR`, `BE`...). Optional: a
+    /// national number sent without it is read as French (MAIR-1418). Refused without `phone`. The stored country is the number's own: a
     /// `+262` number sent with `FR` is stored `RE`.
     #[schema(min_length = 2, max_length = 2, pattern = "^[A-Z]{2}$", example = "FR")]
     #[serde(default)]

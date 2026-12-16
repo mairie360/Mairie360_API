@@ -23,6 +23,10 @@ pub struct ActivityRow {
     pub old_status: Option<String>,
     pub new_status: Option<String>,
     pub created_at: String,
+    /// Names of the agents of an `assigned_to` change (`{"from", "to"}`, MAIR-1418), `None`
+    /// otherwise.
+    #[serde(default)]
+    pub assignee_names: Option<serde_json::Value>,
 }
 
 /// One page of the activity of a project, newest first (then the comments before the history,
@@ -52,7 +56,9 @@ impl ApiRequestDto for GetProjectActivityQueryView {
                 SELECT feed.kind, feed.id, feed.task_id, feed.task_title, feed.author_id, \
                        NULLIF(concat_ws(' ', u.first_name, u.last_name), '') AS author_name, \
                        feed.message, feed.changes, feed.label, feed.old_status, feed.new_status, \
-                       to_char(feed.at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
+                       to_char(feed.at, 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, ",
+            crate::assignee_names_sql!("feed.changes"),
+            " AS assignee_names, \
                        row_number() OVER (ORDER BY feed.at DESC, feed.rank, feed.id DESC) AS rn \
                 FROM ( \
                     SELECT 'comment' AS kind, c.id, NULL::int AS task_id, NULL::text AS task_title, \

@@ -23,13 +23,13 @@ pub struct CreateUserView {
     /// another one at their first login.
     #[schema(min_length = 12, max_length = 255, format = Password, example = "MotDePasse!123")]
     password: String,
-    /// Optional phone number, as typed: national format (`06 12 34 56 78`) with `phone_country`,
-    /// or E.164 (`+33612345678`, `phone_country` optional). It must be a valid number of that
+    /// Optional phone number, as typed: national format (`06 12 34 56 78`) with `phone_country`
+    /// (`FR` when absent), or E.164 (`+33612345678`, `phone_country` optional). It must be a valid number of that
     /// country. Absent, `null` or `""`: no phone.
     #[schema(max_length = 32, example = "06 12 34 56 78")]
     phone_number: Option<String>,
-    /// ISO 3166-1 alpha-2 code of the country the number is typed for (`FR`, `BE`...). Required
-    /// with a national number, refused without a number. The stored country is the number's own:
+    /// ISO 3166-1 alpha-2 code of the country the number is typed for (`FR`, `BE`...). Optional:
+    /// a national number sent without it is read as French (MAIR-1418). Refused without a number. The stored country is the number's own:
     /// a `+262` number sent with `FR` is stored `RE`.
     #[schema(min_length = 2, max_length = 2, pattern = "^[A-Z]{2}$", example = "FR")]
     #[serde(default)]

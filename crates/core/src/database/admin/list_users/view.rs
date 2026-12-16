@@ -29,11 +29,15 @@ macro_rules! admin_account_status_sql {
 
 // Filters shared by the list and the count, on `users u`. Parameters: $2 group id, $3 account
 // status, $4 role id (NULL, or an empty status, = no filter); the search ($1) is applied by the
-// caller.
+// caller. A deleted (archived) account is left out unless the `inactive` accounts are asked for
+// explicitly (MAIR-1418, ATP F10: a deleted account no longer shows in the administration list).
 macro_rules! admin_users_filters {
     ($u:literal) => {
         concat!(
-            "($2::int IS NULL OR EXISTS ( \
+            "(NOT COALESCE(",
+            $u,
+            ".is_archived, false) OR $3::text = 'inactive') \
+             AND ($2::int IS NULL OR EXISTS ( \
                 SELECT 1 FROM group_members gm WHERE gm.user_id = ",
             $u,
             ".id AND gm.group_id = $2)) \
@@ -327,7 +331,8 @@ pub struct AdminUserRole {
     pub name: String,
 }
 
-/// Row of the administration list of users, archived accounts included.
+/// Row of the administration list of users. Archived (deleted) accounts are only listed when
+/// `account_status=inactive` is asked for (MAIR-1418).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
 pub struct AdminUserRow {
     /// Id of the user.
@@ -360,8 +365,8 @@ pub struct AdminUserRow {
     #[schema(example = "active")]
     #[serde(default = "default_account_status")]
     pub account_status: String,
-    /// `true` if the account is archived. These accounts show up here but not in
-    /// `GET /api/v1/user/`, and can no longer sign in.
+    /// `true` if the account is archived (deleted). These accounts are only listed with
+    /// `account_status=inactive`, never in `GET /api/v1/user/`, and can no longer sign in.
     #[schema(example = false)]
     pub is_archived: bool,
     /// The user's role: a user holds one role (MAIR-564), an account created without one gets

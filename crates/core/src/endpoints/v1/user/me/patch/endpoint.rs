@@ -227,7 +227,8 @@ async fn trigger_patch_me(
                    its own route, `PUT /api/v1/user/me/photo`.\n\n\
                    The phone is sent as typed, in national format with \
                    `phone_country` (`\"06 12 34 56 78\"` + `\"FR\"`) or in E.164 \
-                   (`\"+33612345678\"`). It is validated against the numbering plan of the country and \
+                   (`\"+33612345678\"`); a national number without `phone_country` is read as \
+                   French (MAIR-1418). It is validated against the numbering plan of the country and \
                    read back in E.164 by `GET /api/v1/user/me/`.\n\n\
                    **E-mail address.** A new `email` (with `current_password`) is not written: a \
                    confirmation link, valid one hour, is e-mailed to the NEW address and the account keeps \
@@ -256,7 +257,7 @@ async fn trigger_patch_me(
         ),
         (
             status = 400,
-            description = "Malformed JSON body, field of an unexpected type, or a field breaking its rules: `first_name` / `last_name` 1 to 64 characters, not blank, no control character; `email` a valid address of at most 320 characters; `phone` not a valid number of `phone_country` (or a national number without `phone_country`, 32 characters at most); `phone_country` not an ISO 3166-1 alpha-2 code, or sent without `phone`; `current_password` missing while `email` is sent; `biography` over 1000 characters or holding a control character other than a line break or a tab; `job_title` over 100 characters or holding a control character. The body names the first invalid field.",
+            description = "Malformed JSON body, field of an unexpected type, or a field breaking its rules: `first_name` / `last_name` 1 to 64 characters, not blank, no control character; `email` a valid address of at most 320 characters; `phone` not a valid number of `phone_country` (32 characters at most; a national number without `phone_country` is read as French, MAIR-1418); `phone_country` not an ISO 3166-1 alpha-2 code, or sent without `phone`; `current_password` missing while `email` is sent; `biography` over 1000 characters or holding a control character other than a line break or a tab; `job_title` over 100 characters or holding a control character. The body names the first invalid field.",
             body = String,
             content_type = "text/plain",
             example = json!("Invalid `phone`: is not a phone number of the selected country")

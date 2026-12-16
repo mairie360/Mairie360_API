@@ -83,11 +83,13 @@ async fn list_users(
     get,
     path = "",
     summary = "List the users (administration)",
-    description = "Paginated administration view of the user accounts, archived ones included, \
+    description = "Paginated administration view of the user accounts, \
                    with phone, status and roles, the number of active sessions, the last sign-in and the \
                    second factor (methods and last verification, never a secret). Reserved to \
                    administrators. `status` is `suspended` for an account an administrator \
                    suspended (MAIR-904).\n\n\
+                   A deleted (archived) account is not listed (MAIR-1418), unless \
+                   `account_status=inactive` asks for the archived accounts alone.\n\n\
                    Not to be confused with `GET /api/v1/user/`, the directory open to everyone: that one \
                    hides the archived accounts, is not paginated and returns neither phone nor status.\n\n\
                    Filters (MAIR-904): `search`, `group_id`, `account_status` (the state the \

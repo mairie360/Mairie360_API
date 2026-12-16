@@ -1,7 +1,7 @@
 use utoipa::OpenApi;
 
 use crate::database::tasks::collaboration::view::{
-    CollaborationAuthor, TaskComment, TaskHistoryEntry,
+    CollaborationAuthor, TaskComment, TaskHistoryChange, TaskHistoryEntry,
 };
 use crate::endpoints::v1::projects::project_id::tasks::task_id::collaboration::endpoint::__path_get_task_collaboration;
 use crate::endpoints::v1::projects::project_id::tasks::task_id::collaboration::view::TaskCollaborationView;
@@ -34,6 +34,7 @@ pub struct TaskIdDoc;
         TaskCollaborationView,
         TaskComment,
         TaskHistoryEntry,
+        TaskHistoryChange,
         CollaborationAuthor,
         AddTaskCommentView
     ))
