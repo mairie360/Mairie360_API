@@ -10,7 +10,7 @@ publish = false
 async-trait = "0.1.89"
 # Signed headers of the presigned upload URLs (the version rust-s3 uses).
 http = "1"
-mairie360_api_lib = { version = "7.3.0", features = ["otel", "tracing-actix"] }
+mairie360_api_lib = { version = "7.3.1", features = ["otel", "tracing-actix"] }
 rust-s3 = { version = "0.39.0", default-features = false, features = ["tokio-rustls-tls"] }
 
 [dev-dependencies]
