@@ -24600,9 +24600,7 @@
                     "type": "text"
                   }
                 ],
-                "url": {
-                  "raw": "{{mair_1321_upload_url}}"
-                },
+                "url": "{{mair_1321_upload_url}}",
                 "body": {
                   "mode": "raw",
                   "raw": "%PDF-1.4 mairie360 newman"
@@ -24947,9 +24945,7 @@
               "request": {
                 "method": "GET",
                 "header": [],
-                "url": {
-                  "raw": "{{mair_1321_download_url}}"
-                }
+                "url": "{{mair_1321_download_url}}"
               },
               "response": []
             },
@@ -31360,9 +31356,7 @@
                     "type": "text"
                   }
                 ],
-                "url": {
-                  "raw": "{{mair_1322_upload_url}}"
-                },
+                "url": "{{mair_1322_upload_url}}",
                 "body": {
                   "mode": "raw",
                   "raw": "%PDF-1.4 mairie360 newman"
@@ -31668,9 +31662,7 @@
               "request": {
                 "method": "GET",
                 "header": [],
-                "url": {
-                  "raw": "{{mair_1322_view_url}}"
-                }
+                "url": "{{mair_1322_view_url}}"
               },
               "response": []
             },
