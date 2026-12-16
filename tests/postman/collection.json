@@ -21846,7 +21846,7 @@
                   }
                 ],
                 "url": {
-                  "raw": "{{baseUrl}}/api/v1/chats/{{mair_1310_direct_id}}/search?q=voirie",
+                  "raw": "{{baseUrl}}/api/v1/chats/search?q=Confidentiel voirie",
                   "host": [
                     "{{baseUrl}}"
                   ],
@@ -21854,13 +21854,12 @@
                     "api",
                     "v1",
                     "chats",
-                    "{{mair_1310_direct_id}}",
                     "search"
                   ],
                   "query": [
                     {
                       "key": "q",
-                      "value": "voirie"
+                      "value": "Confidentiel voirie"
                     }
                   ]
                 }
@@ -21871,8 +21870,14 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"Status is 404\", function () {",
-                      "    pm.response.to.have.status(404);",
+                      "// There is no search inside one chat: the chat search runs over the chats of the caller, so the",
+                      "// direct chat of two other agents must not come back, neither as a chat nor through its message.",
+                      "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                      "pm.test('Nothing of the direct chat comes back', () => {",
+                      "    const directId = Number(pm.environment.get('mair_1310_direct_id'));",
+                      "    const items = pm.response.json().items;",
+                      "    pm.expect(items.filter((item) => item.id === directId || item.parent_id === directId)).to.eql([]);",
+                      "    pm.expect(items.filter((item) => (item.excerpt || '').includes('Confidentiel voirie'))).to.eql([]);",
                       "});"
                     ]
                   }
