@@ -210,15 +210,20 @@ impl FileStorage for S3FileStorage {
     }
 
     async fn object_size(&self, key: &str) -> Result<Option<u64>, StorageError> {
+        // The errors carry no client text: the S3 client quotes the request URL, which holds the
+        // key and so the name of the uploaded file (MAIR-290).
         match self.bucket.head_object(key).await {
-            Ok((head, 200)) => Ok(Some(
-                head.content_length
-                    .and_then(|length| u64::try_from(length).ok())
-                    .unwrap_or(0),
-            )),
+            Ok((head, 200)) => head
+                .content_length
+                .and_then(|length| u64::try_from(length).ok())
+                .map(Some)
+                .ok_or_else(|| StorageError::Unavailable("HEAD gave no usable size".to_string())),
             Ok((_, 404)) | Err(S3Error::HttpFailWithBody(404, _)) => Ok(None),
             Ok((_, status)) => Err(StorageError::Unavailable(format!("HEAD answered {status}"))),
-            Err(e) => Err(StorageError::Unavailable(e.to_string())),
+            Err(S3Error::HttpFailWithBody(status, _)) => {
+                Err(StorageError::Unavailable(format!("HEAD answered {status}")))
+            }
+            Err(_) => Err(StorageError::Unavailable("HEAD request failed".to_string())),
         }
     }
 

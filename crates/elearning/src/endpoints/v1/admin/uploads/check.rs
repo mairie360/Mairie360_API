@@ -42,6 +42,7 @@ pub async fn uploaded_sizes(
                 ))
             }
             Err(error) => {
+                // `object_size` builds its errors without the key, so this line names no file.
                 tracing::error!(context = "uploaded_sizes", "{error}");
                 return Err(UploadCheckError::Storage);
             }

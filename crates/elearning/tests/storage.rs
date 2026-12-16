@@ -145,3 +145,79 @@ async fn s3_presign_is_offline_and_inline() {
     assert!(!url.contains("attachment"));
     assert!(url.contains("response-content-type=application%2Fpdf"));
 }
+
+// ---------------------------------------------------------------------------
+// object_size (MAIR-1322): HEAD against a fake bucket
+// ---------------------------------------------------------------------------
+
+/// Key whose file name stands for personal data: it must never reach an error (MAIR-290).
+const MARKED_KEY: &str = "formations/pdf/0b7c/Jane_Doe_contract.pdf";
+
+/// Answers every connection with `response`, as a bucket would answer a HEAD.
+async fn fake_bucket(response: &'static str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut request = [0_u8; 4096];
+            let _ = socket.read(&mut request).await;
+            let _ = socket.write_all(response.as_bytes()).await;
+            let _ = socket.shutdown().await;
+        }
+    });
+    format!("http://{address}")
+}
+
+fn storage_on(endpoint: &str) -> S3FileStorage {
+    S3FileStorage::new(
+        "mairie360-elearning",
+        "fr-par",
+        endpoint,
+        "SCWXXXXXXXXXXXXXXXXX",
+        "00000000-0000-0000-0000-000000000000",
+        900,
+    )
+    .expect("client builds from static credentials")
+}
+
+#[tokio::test]
+async fn mair_1322_object_size_reads_the_size_of_the_head() {
+    let endpoint =
+        fake_bucket("HTTP/1.1 200 OK\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n").await;
+    let size = storage_on(&endpoint).object_size(MARKED_KEY).await;
+    assert_eq!(size, Ok(Some(1024)));
+}
+
+#[tokio::test]
+async fn mair_1322_a_head_without_a_size_is_an_error_not_an_empty_file() {
+    let endpoint = fake_bucket("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").await;
+    let error = storage_on(&endpoint)
+        .object_size(MARKED_KEY)
+        .await
+        .expect_err("an unknown size is not a size of 0");
+    assert!(matches!(error, StorageError::Unavailable(_)), "{error}");
+}
+
+#[tokio::test]
+async fn mair_1322_a_storage_error_never_names_the_file() {
+    // A port nobody listens on: the S3 client fails before any answer, quoting its URL.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let unreachable = storage_on(&endpoint)
+        .object_size(MARKED_KEY)
+        .await
+        .unwrap_err();
+    let failing =
+        fake_bucket("HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\n").await;
+    let refused = storage_on(&failing)
+        .object_size(MARKED_KEY)
+        .await
+        .unwrap_err();
+    for error in [unreachable, refused] {
+        let text = format!("{error} {error:?}");
+        assert!(!text.contains("Jane_Doe"), "{text}");
+        assert!(!text.contains("formations/pdf"), "{text}");
+    }
+}
