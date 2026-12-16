@@ -12,8 +12,8 @@ const ALLOWED: &[&str] = &[
     "Priorité : Moyenne → Haute · Échéance : 12/10/2026 → 30/10/2026",
     "Statut : À faire → En cours",
     "Tâche créée",
-    "Priorité",
-    "Échéance",
+    // Quoted by the description of the field name of `TaskHistoryChange`.
+    "« Priorité »",
     // Texts mairie360_api_lib returns today (401 / 404 examples).
     "Jeton expiré",
     "Utilisateur inconnu",
@@ -28,6 +28,10 @@ const ALLOWED: &[&str] = &[
     // Person name of an example.
     "Bensaïd",
 ];
+
+/// French texts kept on purpose only as a whole value: the field names of the task history
+/// (MAIR-1418). Removed as substrings, they would let `Échéancier` through as `ier`.
+const ALLOWED_VALUES: &[&str] = &["Priorité", "Échéance"];
 
 const FRENCH_WORDS: &[&str] = &[
     "les",
@@ -78,6 +82,9 @@ fn strings(value: &serde_json::Value, out: &mut Vec<String>) {
 }
 
 fn is_french(text: &str) -> bool {
+    if ALLOWED_VALUES.contains(&text) {
+        return false;
+    }
     let text = ALLOWED
         .iter()
         .fold(text.to_owned(), |t, a| t.replace(a, ""));
@@ -118,4 +125,8 @@ fn mair_247_detector_flags_french() {
     assert!(!is_french("Name of the project."));
     assert!(!is_french("The user in charge of the project."));
     assert!(!is_french("Jeton expiré"));
+    // The field names of the task history pass as a whole value only.
+    assert!(!is_french("Priorité"));
+    assert!(is_french("Échéancier"));
+    assert!(is_french("Priorités du projet"));
 }
