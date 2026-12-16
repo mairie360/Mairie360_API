@@ -30188,13 +30188,27 @@
               "name": "MAIR-1322 The browser sends the PDF to the signed URL",
               "event": [
                 {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// The request goes to the object storage, not to this API: the spec of the API does not",
+                      "// document it, so the collection contract check is skipped for it.",
+                      "pm.variables.set('openapi_contract', 'skip');"
+                    ]
+                  }
+                },
+                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"Status is 200\", function () {",
                       "    pm.response.to.have.status(200);",
-                      "});"
+                      "});",
+                      "// Local variables last for the whole newman run: end the opt-out here, the request test",
+                      "// runs after the collection test that read it.",
+                      "pm.variables.unset('openapi_contract');"
                     ]
                   }
                 }
@@ -30279,6 +30293,16 @@
             {
               "name": "MAIR-1322 Enrol the agent",
               "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// user_id must be a JSON number, not a string.",
+                      "pm.request.body.raw = JSON.stringify({ user_id: Number(pm.environment.get('agent_user_id')) });"
+                    ]
+                  }
+                },
                 {
                   "listen": "test",
                   "script": {
@@ -30475,6 +30499,17 @@
               "name": "MAIR-1322 The learner opens the PDF",
               "event": [
                 {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// The request goes to the object storage, not to this API: the spec of the API does not",
+                      "// document it, so the collection contract check is skipped for it.",
+                      "pm.variables.set('openapi_contract', 'skip');"
+                    ]
+                  }
+                },
+                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
@@ -30484,7 +30519,10 @@
                       "});",
                       "pm.test(\"The file is the one the admin sent\", function () {",
                       "    pm.expect(pm.response.text()).to.eql(\"%PDF-1.4 mairie360 newman\");",
-                      "});"
+                      "});",
+                      "// Local variables last for the whole newman run: end the opt-out here, the request test",
+                      "// runs after the collection test that read it.",
+                      "pm.variables.unset('openapi_contract');"
                     ]
                   }
                 }
