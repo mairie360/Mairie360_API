@@ -323,6 +323,11 @@ export const writeHandlers = {
     });
     deleteCourse(formationId);
   },
+  // Signing an upload writes nothing (the stacks' storage only signs, locally).
+  'POST /api/v1/admin/elearning/uploads/': ({ request }) =>
+    check(request({ body: { file_type: 'pdf', file_name: 'k6.pdf', content_type: 'application/pdf', size_bytes: 1024 } }), {
+      'sign upload 201': (r) => r.status === 201,
+    }),
   'DELETE /api/v1/admin/elearning/formations/{formation_id}/': ({ request }) => {
     const formationId = createCourse();
     check(request({ path: { formation_id: formationId } }), {

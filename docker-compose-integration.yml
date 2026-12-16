@@ -32,8 +32,8 @@ x-common-env: &common-env
   RESEND_BASE_URL: "http://fake-resend:8080"
   EMAIL_DOMAIN: "mairie360.local"
   EMAIL_SENDER_NAME: "Mairie 360 (test)"
-  # Attachments of the ELearning module: the API only signs URLs with these, it never calls S3, so
-  # throwaway credentials are enough in this stack.
+  # Attachments of the ELearning module: throwaway credentials. The integration stack points the API
+  # at a fake S3 (`s3mock`, below) so that the collection really sends and reads an uploaded file.
   S3_BUCKET: mairie360-elearning
   S3_REGION: fr-par
   S3_ENDPOINT: https://s3.fr-par.scw.cloud
@@ -200,6 +200,9 @@ services:
       # pair per run from the matching *_test.sh script (test_secrets.sh), which also signs the
       # runners' tokens with it: no key or token is committed.
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?JWT_PUBLIC_KEY must be set, run the matching *_test.sh script}
+      # The fake S3 of the stack: the presigned URLs the API signs name this host, which newman
+      # reaches on the same network (the course files journey uploads and reads a PDF).
+      S3_ENDPOINT: http://s3mock:9090
     depends_on:
       auth-ready:
         condition: service_completed_successfully
@@ -207,6 +210,8 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+      s3mock:
+        condition: service_started
 
   # The published image is distroless (no shell, no curl), so the API cannot carry its own
   # healthcheck: this sidecar polls /ready (Postgres and Redis reachable) and the services that
@@ -278,6 +283,19 @@ services:
       auth-ready:
         condition: service_completed_successfully
     command: ["node", "/journey/journey.mjs"]
+
+  # Fake S3 (Adobe S3Mock): holds the bucket of the course files. It does not check the signatures,
+  # so the journey proves the upload flow (sign, send, check, read), not the signing itself.
+  s3mock:
+    image: adobe/s3mock:5.0.0@sha256:c461c8f4234bd63540d2f3a3cabce69d814c78dc890a5af08727525a028e23da
+    restart: always
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: mairie360-elearning
+      initialBuckets: mairie360-elearning
+    expose:
+      - "9090"
+    networks:
+      - backend
 
   # Fake Resend (WireMock): the Core module and the authentication API send their e-mails here;
   # its journal is what the collection reads the links from.
