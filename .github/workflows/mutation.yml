@@ -17,5 +17,7 @@ jobs:
     with:
       cicd_version: v6.2.0
       stack: rust
-      shards: 8
-      max_parallel: 8
+      shards: 48
+      max_parallel: 16
+      # Without it, cargo-mutants only mutates the root package of the workspace.
+      rust_mutants_args: "--workspace"
