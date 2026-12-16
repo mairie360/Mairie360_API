@@ -1,8 +1,10 @@
 //! MAIR-1418 (ATP acceptance on dev): a deleted account leaves the administration list, and a
-//! new password that was used recently is refused with `409 password_reused: …`.
+//! new password that was used recently is refused with `409 password_reused: …`, also when two
+//! changes of one account run at once (MAIR-1475).
 
 use crate::common::password_check::{
-    always_reused_password_check, password_check, reuse_unavailable_password_check,
+    always_reused_password_check, password_check, rendezvous_password_check,
+    reuse_unavailable_password_check,
 };
 use crate::common::sessions::CreateSessionQueryView;
 use crate::common::users::{create_user, unique_marker};
@@ -220,4 +222,84 @@ async fn mair_1418_a_new_password_is_accepted() {
     let (status, body, changed) = change_password(password_check().await, NEW_PASSWORD).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     assert!(changed);
+}
+
+/// Sends two `POST /user/me/password` of one account at once (MAIR-1475), with
+/// `new_passwords`, through a checker that holds each reuse check until both changes passed
+/// their checks. Returns both answers, the final hash and the size of the account's history.
+async fn change_password_twice_at_once(
+    new_passwords: [&'static str; 2],
+) -> ([(StatusCode, String); 2], String, Option<i64>) {
+    let state = state().await;
+    let raw = get_raw_pool(own_db_url().await).await;
+    let app = init_app!(state, rendezvous_password_check(2).await);
+    let (id, auth) = signed_in(&raw).await;
+    let request = |new_password: &str| {
+        test::TestRequest::post()
+            .uri("/api/v1/user/me/password")
+            .insert_header(auth.clone())
+            .set_json(json!({ "current_password": PASSWORD, "new_password": new_password }))
+            .to_request()
+    };
+    let call = |new_password: &'static str| {
+        let app = &app;
+        let request = request(new_password);
+        async move {
+            let resp = test::call_service(app, request).await;
+            let status = resp.status();
+            let body = test::read_body(resp).await;
+            (status, String::from_utf8_lossy(&body).to_string())
+        }
+    };
+    let answers = futures_util::future::join(call(new_passwords[0]), call(new_passwords[1])).await;
+    // A database of the tests older than MAIR-1415 has no history.
+    let history: Option<i64> =
+        sqlx::query_scalar("SELECT count(*) FROM password_history WHERE user_id = $1")
+            .bind(id)
+            .fetch_one(&raw)
+            .await
+            .ok();
+    ([answers.0, answers.1], stored_hash(&raw, id).await, history)
+}
+
+/// Exactly one change went through; the other, checked after it, found its current password
+/// wrong.
+fn one_change_then_a_refusal(answers: &[(StatusCode, String); 2]) {
+    let statuses: Vec<StatusCode> = answers.iter().map(|(status, _)| *status).collect();
+    assert!(
+        statuses.contains(&StatusCode::NO_CONTENT) && statuses.contains(&StatusCode::FORBIDDEN),
+        "one change, then a refusal: {answers:?}"
+    );
+}
+
+#[tokio::test]
+async fn mair_1475_two_changes_to_the_same_password_at_once_write_it_once() {
+    let (answers, hash, history) =
+        change_password_twice_at_once([NEW_PASSWORD, NEW_PASSWORD]).await;
+    one_change_then_a_refusal(&answers);
+    assert!(core_api::passwords::verify(NEW_PASSWORD, &hash)
+        .await
+        .unwrap());
+    // Only the first password went to the history: the new one was written once.
+    if let Some(history) = history {
+        assert_eq!(history, 1, "{answers:?}");
+    }
+}
+
+#[tokio::test]
+async fn mair_1475_of_two_changes_at_once_the_second_is_checked_against_the_first() {
+    const OTHER_PASSWORD: &str = "Another!Pass789";
+    let (answers, hash, history) =
+        change_password_twice_at_once([NEW_PASSWORD, OTHER_PASSWORD]).await;
+    one_change_then_a_refusal(&answers);
+    // The password of the change that went through, never one written over the other.
+    let kept = if answers[0].0 == StatusCode::NO_CONTENT {
+        NEW_PASSWORD
+    } else {
+        OTHER_PASSWORD
+    };
+    assert!(core_api::passwords::verify(kept, &hash).await.unwrap());
+    if let Some(history) = history {
+        assert_eq!(history, 1, "{answers:?}");
+    }
 }

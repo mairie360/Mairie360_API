@@ -3,6 +3,7 @@
 
 use crate::auth_client::PasswordCheck;
 use crate::database::sessions::revoke_user_sessions::RevokeUserSessionsQueryView;
+use crate::database::users::lock_password_change::LockPasswordChangeQueryView;
 use crate::database::users::patch_user::PatchUserQueryView;
 use crate::endpoints::db_error;
 use crate::endpoints::v1::user::me::password::view::ChangePasswordView;
@@ -69,6 +70,10 @@ fn database_error(context: &str, e: &ApiLibError) -> ChangePasswordError {
 
 /// Checks the current password, then writes the new hash and revokes every other session of the
 /// user in one transaction (MAIR-420). Returns the revoked sessions, to publish after the commit.
+///
+/// The transaction locks the account first and holds the lock through the checks (MAIR-1475):
+/// two changes of one account run one after the other, and the second one is checked against
+/// the password the first one wrote.
 async fn change_password(
     state: &AppState,
     checker: &PasswordCheck,
@@ -77,6 +82,14 @@ async fn change_password(
     view: &ChangePasswordView,
 ) -> Result<Vec<Uuid>, ChangePasswordError> {
     let smart_db = state.get_smart_db();
+    let mut tx = smart_db
+        .begin()
+        .await
+        .map_err(|e| database_error("change password: begin", &e))?;
+    let _: Vec<i32> = tx
+        .fetch_all(&LockPasswordChangeQueryView::new(user_id))
+        .await
+        .map_err(|e| database_error("change password: lock the account", &e))?;
     // The authentication API compares the password with the hash: this API cannot read it. An
     // account without a password answers like a wrong one: it sets its first password through
     // the e-mailed link.
@@ -122,10 +135,6 @@ async fn change_password(
         || RevokeUserSessionsQueryView::all(user_id),
         |sid| RevokeUserSessionsQueryView::all_but(user_id, sid),
     );
-    let mut tx = smart_db
-        .begin()
-        .await
-        .map_err(|e| database_error("change password: begin", &e))?;
     tx.execute(&query)
         .await
         .map_err(|e| database_error("change password: write the hash", &e))?;
