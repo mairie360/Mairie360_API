@@ -10392,7 +10392,7 @@
                       "    const history = pm.response.json().history;",
                       "    const status = history.find(h => h.action === \"status_changed\");",
                       "    pm.expect(status.author.id).to.eql(\"user-\" + pm.environment.get(\"agent_user_id\"));",
-                      "    const rename = history.find(h => h.action === \"task_updated\");",
+                      "    const rename = history.find(h => h.action === \"task_updated\" && h.changes && h.changes.title);",
                       "    pm.expect(rename.author.id).to.eql(\"user-1\");",
                       "    pm.expect(rename.changes).to.have.property(\"title\");",
                       "});"
@@ -55349,6 +55349,50 @@
                     "exec": [
                       "pm.test(\"Status is 400\", () => pm.response.to.have.status(400));",
                       "pm.test(\"The body names the phone\", () => pm.expect(pm.response.text()).to.include(\"phone_number\"));"
+                    ]
+                  }
+                }
+              ],
+              "response": []
+            },
+            {
+              "name": "MAIR-1418 The record keeps the edited phone, as French, after the refused one",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/admin/users/{{mair_1418_deleted_id}}/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "admin",
+                    "users",
+                    "{{mair_1418_deleted_id}}",
+                    ""
+                  ]
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                      "pm.test(\"The edited national number was read as French and the refused one changed nothing\", () => {",
+                      "    const user = pm.response.json().user;",
+                      "    pm.expect(user.phone_number).to.eql(\"+33798765432\");",
+                      "    pm.expect(user.phone_country).to.eql(\"FR\");",
+                      "});"
                     ]
                   }
                 }
