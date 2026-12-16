@@ -4,10 +4,16 @@
 //!
 //! The functions ship with Database #166: `TEST_DB_VERSION` (`.cargo/config.toml`) pins an image
 //! that has them.
+//!
+//! MAIR-1314: the erasure is run by the compliance service. Here a fake service runs the database
+//! step on the database of the test (`common::compliance`); the route checks the account first
+//! (`fn_erasure_refusal`) and never asks the service to erase an account it would refuse.
 
+use crate::common::compliance::{database_erasure, fixed_erasure, resend_failing};
 use crate::common::sessions::CreateSessionQueryView;
 use crate::common::{get_pool, get_raw_pool, users::create_user, users::unique_marker};
 use actix_web::{http::StatusCode, test, web, App};
+use core_api::compliance_client::ErasureError;
 use core_api::endpoints::config;
 use core_api::endpoints::session_guard::session_guard;
 use core_api::session_jwt::{generate_session_jwt, user_role_name};
@@ -30,16 +36,19 @@ static INIT: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
     std::env::set_var("JWT_TIMEOUT", "3600");
 });
 
-/// Same wiring as `main.rs`.
+/// Same wiring as `main.rs`, with `$erasure` standing for the compliance service.
 macro_rules! init_app {
-    ($state:expr) => {
+    ($state:expr, $erasure:expr) => {
         test::init_service(
-            App::new().app_data($state.clone()).service(
-                web::scope("/api")
-                    .wrap(actix_web::middleware::from_fn(session_guard))
-                    .wrap(JwtMiddleware)
-                    .configure(config),
-            ),
+            App::new()
+                .app_data($state.clone())
+                .app_data($erasure)
+                .service(
+                    web::scope("/api")
+                        .wrap(actix_web::middleware::from_fn(session_guard))
+                        .wrap(JwtMiddleware)
+                        .configure(config),
+                ),
         )
         .await
     };
@@ -99,7 +108,8 @@ fn admin() -> u64 {
 #[tokio::test]
 async fn admin_erasure_anonymizes_the_account_and_revokes_its_sessions() {
     let env = env().await;
-    let app = init_app!(env.state);
+    let (erasure, asked) = database_erasure(get_raw_pool(env.host.clone()).await);
+    let app = init_app!(env.state, erasure);
     let user = fresh_user("Erased").await;
     let (first, jwt) = open_session(&env.state, user).await;
     let (second, _) = open_session(&env.state, user).await;
@@ -116,6 +126,7 @@ async fn admin_erasure_anonymizes_the_account_and_revokes_its_sessions() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["already_anonymized"], false);
     assert_eq!(body["revoked_sessions"], 2);
+    assert_eq!(body["pending_steps"], serde_json::json!([]));
     assert_eq!(
         body["revocation_published"], true,
         "Redis accepted both sessions"
@@ -170,12 +181,93 @@ async fn admin_erasure_anonymizes_the_account_and_revokes_its_sessions() {
             .status(),
         StatusCode::NOT_FOUND
     );
+    assert_eq!(
+        *asked.lock().unwrap(),
+        vec![user, user],
+        "the refused and unknown accounts never reach the compliance service"
+    );
+}
+
+/// The administrator's JWT and a fresh account to erase.
+async fn admin_and_target(env: &Env) -> (String, u64) {
+    let (_, admin_jwt) = open_session(&env.state, admin()).await;
+    (admin_jwt, fresh_user("Target").await)
+}
+
+fn erase_request(jwt: &str, id: u64) -> test::TestRequest {
+    test::TestRequest::post()
+        .uri(&format!("/api/v1/admin/users/{id}/erase"))
+        .insert_header(("Authorization", format!("Bearer {jwt}")))
+}
+
+#[tokio::test]
+async fn mair_1314_a_refused_erasure_is_answered_before_the_compliance_service_is_asked() {
+    let env = env().await;
+    let (erasure, asked) = fixed_erasure(Ok(resend_failing()));
+    let app = init_app!(env.state, erasure);
+    let (jwt, _) = admin_and_target(&env).await;
+
+    // The seeded administrator: anonymize_user() would refuse it, so the Resend contact of an
+    // account that stays must never be deleted.
+    let resp = test::call_service(&app, erase_request(&jwt, 1).to_request()).await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT, "{NEEDS_DATABASE}");
+    let unknown = test::call_service(&app, erase_request(&jwt, 987_654_321).to_request()).await;
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn mair_1314_an_erasure_waiting_on_resend_answers_202_and_leaves_the_account() {
+    let env = env().await;
+    let (erasure, asked) = fixed_erasure(Ok(resend_failing()));
+    let app = init_app!(env.state, erasure);
+    let (jwt, user) = admin_and_target(&env).await;
+
+    let resp = test::call_service(&app, erase_request(&jwt, user).to_request()).await;
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["user_id"], user);
+    assert_eq!(body["already_anonymized"], false);
+    assert_eq!(body["revoked_sessions"], 0);
+    assert_eq!(
+        body["pending_steps"],
+        serde_json::json!(["resend", "database", "s3", "redis", "backup_key"])
+    );
+    assert_eq!(*asked.lock().unwrap(), vec![user]);
+    let archived: bool = sqlx::query_scalar("SELECT is_archived FROM users WHERE id = $1")
+        .bind(i32::try_from(user).unwrap())
+        .fetch_one(&get_raw_pool(env.host.clone()).await)
+        .await
+        .unwrap();
+    assert!(
+        !archived,
+        "this API no longer anonymizes the account itself"
+    );
+}
+
+#[tokio::test]
+async fn mair_1314_a_compliance_service_that_does_not_answer_gives_502() {
+    let env = env().await;
+    let (erasure, _) = fixed_erasure(Err(ErasureError::Unavailable(
+        "connection refused".to_string(),
+    )));
+    let app = init_app!(env.state, erasure);
+    let (jwt, user) = admin_and_target(&env).await;
+
+    let resp = test::call_service(&app, erase_request(&jwt, user).to_request()).await;
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+    let body = test::read_body(resp).await;
+    assert!(
+        !String::from_utf8_lossy(&body).contains("connection refused"),
+        "the cause stays in the logs"
+    );
 }
 
 #[tokio::test]
 async fn a_user_and_an_admin_export_the_data_of_the_account() {
     let env = env().await;
-    let app = init_app!(env.state);
+    let (erasure, _) = fixed_erasure(Ok(resend_failing()));
+    let app = init_app!(env.state, erasure);
     let user = fresh_user("Exported").await;
     let (_, jwt) = open_session(&env.state, user).await;
     let (_, admin_jwt) = open_session(&env.state, admin()).await;
