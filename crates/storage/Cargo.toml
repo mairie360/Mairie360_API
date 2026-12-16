@@ -12,3 +12,7 @@ async-trait = "0.1.89"
 http = "1"
 mairie360_api_lib = { version = "7.3.0", features = ["otel", "tracing-actix"] }
 rust-s3 = { version = "0.39.0", default-features = false, features = ["tokio-rustls-tls"] }
+
+[dev-dependencies]
+serial_test = "4.0.0"
+tokio = { version = "1.46.0", features = ["full"] }

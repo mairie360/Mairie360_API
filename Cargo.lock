@@ -3477,6 +3477,8 @@ dependencies = [
  "http 1.4.0",
  "mairie360_api_lib",
  "rust-s3",
+ "serial_test",
+ "tokio",
 ]
 
 [[package]]
