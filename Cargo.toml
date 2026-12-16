@@ -1,7 +1,7 @@
 # One workspace for the whole API: this root package is the server (binary `mairie360_api`, the
 # merged OpenAPI document and the probes); each business module is a library crate under `crates/`.
 [workspace]
-members = [".", "crates/calendar", "crates/core", "crates/elearning", "crates/message", "crates/project"]
+members = [".", "crates/calendar", "crates/core", "crates/elearning", "crates/message", "crates/project", "crates/storage"]
 resolver = "2"
 
 [package]

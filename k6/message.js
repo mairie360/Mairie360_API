@@ -317,6 +317,35 @@ export const writeHandlers = {
     deleteMessage(data.writeChatId, messageId);
   },
 
+  // Attachments: signing writes a pending row the Admin never sends (no inverse route); the stack's
+  // storage signs locally and receives nothing, so a file is never downloadable here: the
+  // download of a pending file answers 404, which is what the coverage counts.
+  'POST /api/v1/chats/{chat_id}/attachments/': ({ request, data }) =>
+    check(
+      request({
+        path: { chat_id: data.writeChatId },
+        body: { file_name: 'k6 compte rendu.pdf', content_type: 'application/pdf', size_bytes: 2048 },
+      }),
+      {
+        'sign attachment 200': (r) => r.status === 200,
+        'sign attachment gives a PUT': (r) => r.status === 200 && r.json('method') === 'PUT' && r.json('id') > 0,
+      },
+    ),
+  'GET /api/v1/chats/{chat_id}/attachments/{attachment_id}/': ({ request, data }) => {
+    const signed = fixture('POST', `/api/v1/chats/${data.writeChatId}/attachments/`, {
+      file_name: 'k6.pdf',
+      content_type: 'application/pdf',
+      size_bytes: 10,
+    });
+    check(
+      request({
+        path: { chat_id: data.writeChatId, attachment_id: signed.json('id') },
+        params: { responseCallback: http.expectedStatuses(404) },
+      }),
+      { 'a pending attachment is nobody\'s download': (r) => r.status === 404 },
+    );
+  },
+
   // Read acknowledgement, on a chat of its own: the Admin posts a message and acknowledges it.
   'POST /api/v1/chats/{chat_id}/read/': ({ request }) => {
     const chatId = createChat('k6 acknowledge read', [MEMBER_ID]);

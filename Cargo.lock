@@ -1739,11 +1739,10 @@ dependencies = [
  "async-trait",
  "chrono",
  "futures-util",
- "http 1.4.0",
  "jsonwebtoken",
  "mairie360_api_lib",
+ "object_storage",
  "once_cell",
- "rust-s3",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -3203,6 +3202,7 @@ dependencies = [
  "futures-util",
  "jsonwebtoken",
  "mairie360_api_lib",
+ "object_storage",
  "once_cell",
  "redis",
  "serde",
@@ -3215,6 +3215,7 @@ dependencies = [
  "url",
  "utoipa",
  "utoipa-swagger-ui",
+ "uuid",
  "yaml_serde",
 ]
 
@@ -3466,6 +3467,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396"
 dependencies = [
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "object_storage"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "http 1.4.0",
+ "mairie360_api_lib",
+ "rust-s3",
+ "serial_test",
+ "tokio",
 ]
 
 [[package]]
