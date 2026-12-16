@@ -130,22 +130,41 @@ async fn trigger_get_task_collaboration(
                 "comments_total": 1,
                 "history": [
                     {
+                        "id": "history-9",
+                        "action": "task_updated",
+                        "label": "Priorité : Moyenne → Haute · Échéance : 12/10/2026 → 30/10/2026",
+                        "author": { "id": "user-42", "name": "Jean Dupont" },
+                        "createdAt": "2026-09-16T14:20:00.000Z",
+                        "changes": {
+                            "priority": { "from": "medium", "to": "high" },
+                            "due_date": { "from": "2026-10-12T00:00:00Z", "to": "2026-10-30T00:00:00Z" }
+                        },
+                        "details": [
+                            { "field": "priority", "label": "Priorité", "from": "Moyenne", "to": "Haute" },
+                            { "field": "due_date", "label": "Échéance", "from": "12/10/2026", "to": "30/10/2026" }
+                        ]
+                    },
+                    {
                         "id": "history-8",
                         "action": "status_changed",
-                        "label": "Status changed: todo → in_progress",
+                        "label": "Statut : À faire → En cours",
                         "author": { "id": "user-42", "name": "Jean Dupont" },
                         "createdAt": "2026-09-15T10:04:00.000Z",
-                        "changes": { "status": { "from": "todo", "to": "in_progress" } }
+                        "changes": { "status": { "from": "todo", "to": "in_progress" } },
+                        "details": [
+                            { "field": "status", "label": "Statut", "from": "À faire", "to": "En cours" }
+                        ]
                     },
                     {
                         "id": "history-5",
                         "action": "task_created",
-                        "label": "Task created",
+                        "label": "Tâche créée",
                         "author": { "id": "user-51", "name": "Amina Bensaïd" },
-                        "createdAt": "2026-09-12T08:30:00.000Z"
+                        "createdAt": "2026-09-12T08:30:00.000Z",
+                        "details": []
                     }
                 ],
-                "history_total": 2
+                "history_total": 3
             })
         ),
         (

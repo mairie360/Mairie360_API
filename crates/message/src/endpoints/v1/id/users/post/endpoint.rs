@@ -120,7 +120,7 @@ async fn trigger_add_users_to_chat(
                 "updated_at": "2026-09-16T09:20:00.120411Z", "deleted": false,
                 "kind": "system",
                 "system_event": { "action": "members_added", "actor_id": 1, "user_ids": [42, 51] },
-                "mentions": [], "mentions_everyone": false, "group_mentions": [], "links": [], "reactions": []
+                "mentions": [], "mentions_everyone": false, "group_mentions": [], "links": [], "reactions": [], "attachments": []
             } })
         ),
         (

@@ -33,7 +33,7 @@ async fn mair_1089_viewers_read_the_activity_and_comment() {
     assert_eq!(created["task_id"], s.task_id);
     assert_eq!(created["task_title"], "Consulter les riverains");
     assert_eq!(created["author_id"], s.manager);
-    assert_eq!(created["label"], "Task created");
+    assert_eq!(created["label"], "Tâche créée");
     assert!(created["message"].is_null());
 
     // A plain member comments; the message is trimmed and signed by the caller.
@@ -50,7 +50,7 @@ async fn mair_1089_viewers_read_the_activity_and_comment() {
     assert_eq!(comment["message"], "Réunion > 18 h");
     assert_eq!(comment["author_id"], s.member);
     assert!(comment["task_id"].is_null());
-    assert_eq!(comment["label"], "Comment");
+    assert_eq!(comment["label"], "Commentaire");
     assert!(comment["created_at"].as_str().unwrap().ends_with('Z'));
 
     // The assignee completes the task, which is archived: its history stays in the activity.
@@ -63,7 +63,8 @@ async fn mair_1089_viewers_read_the_activity_and_comment() {
     assert!(page["items"][0]["label"]
         .as_str()
         .unwrap()
-        .starts_with("Status changed: "));
+        .starts_with("Statut : "));
+    assert_eq!(page["items"][0]["details"][0]["field"], "status");
     let paged = json(&app, get(&format!("{activity}?limit=1&offset=1"), s.member)).await;
     assert_eq!(paged["total"], 3);
     assert_eq!(kinds(&paged), ["comment"]);

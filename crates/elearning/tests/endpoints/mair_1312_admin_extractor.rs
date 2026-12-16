@@ -51,6 +51,14 @@ async fn mair_1312_admin_routes_mounted_elsewhere_stay_closed() {
         TestRequest::delete().uri(&format!(
             "/backoffice/admin/elearning/formations/{course_id}/"
         )),
+        TestRequest::post()
+            .uri("/backoffice/admin/elearning/uploads/")
+            .set_json(serde_json::json!({
+                "file_type": "pdf",
+                "file_name": "guide.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 1024
+            })),
     ];
     for (index, route) in routes.into_iter().enumerate() {
         let req = route.insert_header(("Authorization", jwt_for(agent_id)));

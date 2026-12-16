@@ -4,8 +4,8 @@ use crate::database::ids::{bigint_from_sql, bigint_to_sql, id_from_sql, id_to_sq
 use mairie360_api_lib::database::db_interface::{ApiRequestDto, QueryParam};
 
 /// Columns of a message added by MAIR-1155 (messaging V2), on the alias `m`: its kind and system
-/// event, the user / group / everyone mentions, the business links and the reactions grouped by
-/// emoji (in the order of their first reaction). Shared by every read of messages so that the
+/// event, the user / group / everyone mentions, the business links, the reactions grouped by
+/// emoji (in the order of their first reaction) and the attached files (none on a tombstone). Shared by every read of messages so that the
 /// history, the incremental reads and the single message read always carry the same fields.
 macro_rules! message_v2_columns {
     () => {
@@ -28,7 +28,12 @@ macro_rules! message_v2_columns {
                                 jsonb_agg(mr.user_id ORDER BY mr.created_at, mr.user_id) AS user_ids, \
                                 MIN(mr.created_at) AS first_at \
                          FROM message_reactions mr WHERE mr.message_id = m.id GROUP BY mr.emoji) r), \
-                  '[]'::jsonb) AS reactions"
+                  '[]'::jsonb) AS reactions, \
+         COALESCE((SELECT jsonb_agg(jsonb_build_object('id', a.id, 'file_name', a.file_name, \
+                       'content_type', a.content_type, 'size_bytes', a.size_bytes) ORDER BY a.id) \
+                   FROM message_attachments a \
+                   WHERE a.message_id = m.id AND a.conversation_id = m.conversation_id \
+                     AND m.deleted_at IS NULL), '[]'::jsonb) AS attachments"
     };
 }
 
@@ -157,6 +162,9 @@ pub struct Message {
     /// Reactions grouped by emoji, in the order of their first reaction.
     #[serde(default)]
     pub reactions: Vec<ReactionRow>,
+    /// Files attached to the message, in upload order; none on a tombstone.
+    #[serde(default)]
+    pub attachments: Vec<AttachmentRow>,
 }
 
 fn user_kind() -> String {
@@ -182,6 +190,15 @@ pub struct LinkRow {
     pub project_id: Option<i32>,
     #[serde(default)]
     pub start: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// A file attached to a message (`message_attachments`): what a reader sees before downloading it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AttachmentRow {
+    pub id: i64,
+    pub file_name: String,
+    pub content_type: String,
+    pub size_bytes: i64,
 }
 
 /// The reactions of a message with one emoji: who reacted, in reaction order.

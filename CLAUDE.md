@@ -106,15 +106,28 @@ the module's state and that realtime state. Because the WebSocket route is opene
 its query string, `main.rs` hides the query string from the request span (`hide_query` /
 `restore_query`, `RedactedRootSpanBuilder`). `tests/websocket/journey.mjs` runs after newman in
 the integration stack (`ws-journey`, profile `journey`), and `tests/mair_661_websocket_stacks.rs`
-keeps the stacks covering the socket.
+keeps the stacks covering the socket. **Attachments** (`/{chat_id}/attachments/`): files of
+the messages in the bucket of the API (`messages/<chat>/<uuid>`, Database `message_attachments`). A
+member signs a presigned `PUT` (`POST`, 25 MiB, allowlisted types), the browser sends the file, and
+`POST /{chat_id}/messages/` names it in `attachment_ids` (pending upload of the author in this chat,
+object present with the signed size, checked with a `HEAD`; a message with files may have an empty
+`content`). Members download through a presigned `GET` (`GET /{attachment_id}/`,
+`Content-Disposition: attachment` with an RFC 5987 name), never a pending file nor one of a deleted
+message. `MessageModule::with_storage` gets the storage of the ELearning module (same bucket);
+without it the routes answer `503` after the membership check.
 
 **ELearning** (`crates/elearning`): `/api/v1/formations/**` is unchanged, its
 search is `/api/v1/formations/search`, and its administration routes left `/api/v1/admin/` to Core:
 they are `/api/v1/admin/elearning/{formations,stats,users}/…`, a scope mounted before Core's
-`/admin`. `elearning_api::ElearningModule` holds the module's state and its file storage
-(`S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PRESIGN_TTL_SECS`:
-required, the API refuses to start without them; it only signs URLs, the stacks use throwaway
-credentials). Its `AdminMiddleware` reads the state of the application, so
+`/admin`. `elearning_api::ElearningModule` holds the module's state and its file storage (crate
+`crates/storage`, `object_storage::FileStorage`, shared with the attachments of the messages:
+`S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_PRESIGN_TTL_SECS`:
+required, the API refuses to start without them). Course files never transit through the API: an
+administrator gets a presigned `PUT` URL from `POST /api/v1/admin/elearning/uploads/` (pdf / video,
+type and size signed, key `formations/<type>/<uuid>/<name>`), the browser sends the file, and the
+formation names the key as the content's `upload_key` (the API checks the object exists with a
+`HEAD`). The stacks use throwaway credentials; the integration stack points the API at a fake S3
+(`s3mock`) so that the collection uploads and reads a real file. Its `AdminMiddleware` reads the state of the application, so
 `tests/routing_test.rs` gives one. A k6 module may export `readBudgets` for the reads that need a
 budget of their own.
 

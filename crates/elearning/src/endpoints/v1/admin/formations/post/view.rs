@@ -5,6 +5,7 @@ use utoipa::ToSchema;
 use crate::database::admin::formations::create_course::view::CourseFields;
 use crate::database::admin::formations::save_file::view::FileFields;
 use crate::database::admin::formations::save_module::view::ModuleFields;
+use crate::endpoints::v1::admin::uploads::key::file_name_of;
 use crate::endpoints::v1::formations::catalog::view::{ContentKind, CourseLevel, CourseSource};
 use crate::endpoints::validation::{
     check_https_url, check_label, check_text, Validate, ValidationError, MAX_USER_ID,
@@ -37,8 +38,8 @@ pub struct FileBody {
     /// Description, up to 10 000 characters.
     #[schema(example = "Official text of the regulation")]
     pub description: Option<String>,
-    /// Type of the content. A new content (without `id`) can only be a `link`, a `quiz` or
-    /// `other`: there is no upload yet.
+    /// Type of the content. A new content (without `id`) is a `link`, a `quiz`, `other`, or an
+    /// uploaded `pdf` / `video` (with its `upload_key`); `document` and `audio` cannot be created.
     pub file_type: ContentKind,
     /// Duration in seconds, used for the training time and the attestations.
     #[schema(example = 300, minimum = 0, maximum = 2147483647)]
@@ -54,6 +55,14 @@ pub struct FileBody {
         max_length = 2048
     )]
     pub url: Option<String>,
+    /// Key of the uploaded file of a new `pdf` or `video` content, as
+    /// `POST /api/v1/admin/elearning/uploads/` answered it for that type (required for them,
+    /// refused for any other content and for a kept content). The file must have been sent.
+    #[schema(
+        example = "formations/pdf/3f0c6c1e-8a7d-4b9e-9a51-2c4f7d2b9e10/gdpr-guide.pdf",
+        max_length = 255
+    )]
+    pub upload_key: Option<String>,
 }
 
 /// A module of the formation.
@@ -150,11 +159,28 @@ impl FileBody {
             self.description.as_deref(),
             MAX_DESCRIPTION_LENGTH,
         )?;
-        if self.id.is_none() && self.file_type.is_stored_file() {
-            return Err(ValidationError::new(
-                &format!("{at}.file_type"),
-                "a new content can only be a link, a quiz or other (no upload yet)",
-            ));
+        match (self.id, self.upload_key.as_deref()) {
+            (None, Some(key)) if self.file_type.is_stored_file() => {
+                if file_name_of(key, self.file_type).is_none() {
+                    return Err(ValidationError::new(
+                        &format!("{at}.upload_key"),
+                        "must be a key POST /api/v1/admin/elearning/uploads/ gave for this file_type",
+                    ));
+                }
+            }
+            (None, None) if self.file_type.is_stored_file() => {
+                return Err(ValidationError::new(
+                    &format!("{at}.file_type"),
+                    "a new pdf or video needs its upload_key; a document or an audio cannot be created",
+                ));
+            }
+            (_, Some(_)) => {
+                return Err(ValidationError::new(
+                    &format!("{at}.upload_key"),
+                    "is only accepted for a new pdf or video",
+                ));
+            }
+            _ => {}
         }
         if self
             .duration_seconds
@@ -192,7 +218,20 @@ impl FileBody {
                 .url
                 .clone()
                 .filter(|_| self.file_type == ContentKind::Link),
+            file_key: self.new_upload_key().map(str::to_string),
+            file_name: self
+                .new_upload_key()
+                .and_then(|key| file_name_of(key, self.file_type))
+                .map(str::to_string),
+            file_size_bytes: None,
         }
+    }
+
+    /// The key of the uploaded file of a new stored content, once validated.
+    pub fn new_upload_key(&self) -> Option<&str> {
+        self.upload_key
+            .as_deref()
+            .filter(|_| self.id.is_none() && self.file_type.is_stored_file())
     }
 }
 
@@ -237,6 +276,28 @@ impl CourseBody {
     }
 
     /// The ids of the modules the request keeps.
+    /// `(field, key)` of every new uploaded file of the body, in order.
+    pub fn new_uploads(&self) -> Vec<(String, String)> {
+        self.modules
+            .iter()
+            .enumerate()
+            .flat_map(|(m, module)| {
+                module
+                    .files
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(f, file)| {
+                        file.new_upload_key().map(|key| {
+                            (
+                                format!("modules[{m}].files[{f}].upload_key"),
+                                key.to_string(),
+                            )
+                        })
+                    })
+            })
+            .collect()
+    }
+
     pub fn module_ids(&self) -> Vec<u64> {
         self.modules.iter().filter_map(|module| module.id).collect()
     }
@@ -414,6 +475,50 @@ mod tests {
         assert_eq!(kept.first_id_field().as_deref(), Some("modules[0].id"));
         assert_eq!(kept.module_ids(), vec![3]);
         assert_eq!(kept.kept_files()[0].1, 7);
+    }
+
+    #[test]
+    fn mair_1322_new_pdf_and_video_contents_carry_the_key_of_their_upload() {
+        let key = crate::endpoints::v1::admin::uploads::key::new_key(ContentKind::Pdf, "guide.pdf");
+        let body = course(serde_json::json!({
+            "name": "GDPR",
+            "modules": [{ "name": "Intro", "files": [
+                { "title": "Guide", "file_type": "pdf", "upload_key": key }
+            ]}]
+        }));
+        assert!(body.validate().is_ok());
+        let fields = body.modules[0].files[0].fields(1);
+        assert_eq!(fields.file_key.as_deref(), Some(key.as_str()));
+        assert_eq!(fields.file_name.as_deref(), Some("guide.pdf"));
+        assert_eq!(fields.url, None);
+        assert_eq!(
+            body.new_uploads(),
+            vec![("modules[0].files[0].upload_key".to_string(), key.clone())]
+        );
+
+        let file = |file: serde_json::Value| {
+            error(serde_json::json!({
+                "name": "GDPR",
+                "modules": [{ "name": "Intro", "files": [file] }]
+            }))
+        };
+        // The key of a pdf on a video, on a link, on a kept content, or a forged key.
+        for refused in [
+            serde_json::json!({ "title": "V", "file_type": "video", "upload_key": key }),
+            serde_json::json!({ "title": "L", "file_type": "link", "url": "https://example.org", "upload_key": key }),
+            serde_json::json!({ "id": 7, "title": "G", "file_type": "pdf", "upload_key": key }),
+            serde_json::json!({ "title": "G", "file_type": "pdf", "upload_key": "s3/secret-key" }),
+        ] {
+            assert!(
+                file(refused.clone()).contains("modules[0].files[0].upload_key"),
+                "{refused}"
+            );
+        }
+        // A document or an audio still cannot be created.
+        assert!(
+            file(serde_json::json!({ "title": "D", "file_type": "document" }))
+                .contains("modules[0].files[0].file_type")
+        );
     }
 
     #[test]

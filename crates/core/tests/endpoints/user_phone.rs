@@ -88,6 +88,11 @@ async fn profile_phone_is_set_read_in_e164_and_cleared() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(read().await, (json!("+33612345678"), json!("FR")));
 
+    // MAIR-1418: a national number without its country is read as French.
+    let (status, body) = send!(app, patch(json!({ "phone": "06 11 22 33 44" })));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(read().await, (json!("+33611223344"), json!("FR")));
+
     // International number in E.164, no country needed.
     let (status, body) = send!(app, patch(json!({ "phone": "+32 470 12 34 56" })));
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -134,7 +139,7 @@ async fn invalid_profile_phones_answer_400_and_change_nothing() {
 
     for (body, field) in [
         (json!({ "phone": "0612", "phone_country": "FR" }), "phone"),
-        (json!({ "phone": "0612345678" }), "phone"),
+        (json!({ "phone": "020 7946 0958" }), "phone"),
         (
             json!({ "phone": "0612345678", "phone_country": "France" }),
             "phone_country",
@@ -204,15 +209,48 @@ async fn admin_creates_and_clears_a_phone() {
         body
     };
 
-    let (status, body) = send!(app, create(with(json!({ "phone_number": "0612345678" }))));
+    // MAIR-1418 (ATP F2): the administration form sends a French national number without
+    // its country; it is read as French and stored `FR` / `611223344`.
+    let (status, body) = send!(app, create(with(json!({ "phone_number": "0611223344" }))));
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let created: Value = serde_json::from_str(&body).unwrap();
+    let id = created["id"].as_i64().unwrap();
+    let (status, body) = send!(
+        app,
+        test::TestRequest::get()
+            .uri(&format!("{ADMIN_USERS}{id}/"))
+            .insert_header(admin.clone())
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let user: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(user["user"]["phone_number"], "+33611223344", "{user}");
+    assert_eq!(user["user"]["phone_country"], "FR", "{user}");
+    // The edit form sends the national number again, still without its country.
+    let (status, body) = send!(
+        app,
+        test::TestRequest::patch()
+            .uri(&format!("{ADMIN_USERS}{id}/"))
+            .insert_header(admin.clone())
+            .set_json(json!({ "phone_number": "07 98 76 54 32" }))
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // A national number of another country still needs it.
+    let (status, body) = send!(
+        app,
+        test::TestRequest::patch()
+            .uri(&format!("{ADMIN_USERS}{id}/"))
+            .insert_header(admin.clone())
+            .set_json(json!({ "phone_number": "020 7946 0958" }))
+    );
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let (status, body) = send!(
         app,
-        create(with(
-            json!({ "phone_number": "+262 692 12 34 56", "phone_country": "FR" })
-        ))
+        test::TestRequest::patch()
+            .uri(&format!("{ADMIN_USERS}{id}/"))
+            .insert_header(admin.clone())
+            .set_json(json!({ "phone_number": "+262 692 12 34 56", "phone_country": "FR" }))
     );
-    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
 
     let (status, body) = send!(
         app,
@@ -226,7 +264,7 @@ async fn admin_creates_and_clears_a_phone() {
     // The number's own country is stored, not the one picked.
     assert_eq!(row["phone_number"], "+262692123456");
     assert_eq!(row["phone_country"], "RE");
-    let id = row["id"].as_i64().unwrap();
+    assert_eq!(row["id"].as_i64(), Some(id));
 
     let (status, body) = send!(
         app,

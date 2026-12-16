@@ -45,6 +45,86 @@ impl PasswordChecker for StoredPasswordChecker {
             .await
             .unwrap_or(false))
     }
+
+    /// The current password, or a hash of `password_history` (MAIR-1418) when the database of
+    /// the tests already has the table.
+    async fn is_password_reused(
+        &self,
+        user_id: u64,
+        password: &str,
+    ) -> Result<bool, PasswordCheckError> {
+        if self.is_password_of(user_id, password).await? {
+            return Ok(true);
+        }
+        let Ok(user_id) = i32::try_from(user_id) else {
+            return Err(PasswordCheckError::Unavailable(
+                "unknown account".to_string(),
+            ));
+        };
+        let history: Vec<String> =
+            sqlx::query_scalar("SELECT password FROM password_history WHERE user_id = $1")
+                .bind(user_id)
+                .fetch_all(&self.pool)
+                .await
+                // An older database without the table: nothing in the history.
+                .unwrap_or_default();
+        for stored in history {
+            if core_api::passwords::verify(password, &stored)
+                .await
+                .unwrap_or(false)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// Checks the current password like the stored checker, but says every new password was used.
+struct AlwaysReusedChecker(StoredPasswordChecker);
+
+#[async_trait::async_trait]
+impl PasswordChecker for AlwaysReusedChecker {
+    async fn is_password_of(
+        &self,
+        user_id: u64,
+        password: &str,
+    ) -> Result<bool, PasswordCheckError> {
+        self.0.is_password_of(user_id, password).await
+    }
+
+    async fn is_password_reused(
+        &self,
+        _user_id: u64,
+        _password: &str,
+    ) -> Result<bool, PasswordCheckError> {
+        Ok(true)
+    }
+}
+
+/// Checks the current password like the stored checker, but cannot tell whether a password was
+/// used: an authentication API without the history route, or one that fails on it.
+struct ReuseUnavailableChecker(StoredPasswordChecker);
+
+#[async_trait::async_trait]
+impl PasswordChecker for ReuseUnavailableChecker {
+    async fn is_password_of(
+        &self,
+        user_id: u64,
+        password: &str,
+    ) -> Result<bool, PasswordCheckError> {
+        self.0.is_password_of(user_id, password).await
+    }
+
+    async fn is_password_reused(
+        &self,
+        _user_id: u64,
+        _password: &str,
+    ) -> Result<bool, PasswordCheckError> {
+        Err(PasswordCheckError::Unavailable(
+            "status 404 Not Found".to_string(),
+        ))
+    }
 }
 
 /// Never answers, like an authentication API that is down.
@@ -53,6 +133,16 @@ struct UnavailableChecker;
 #[async_trait::async_trait]
 impl PasswordChecker for UnavailableChecker {
     async fn is_password_of(
+        &self,
+        _user_id: u64,
+        _password: &str,
+    ) -> Result<bool, PasswordCheckError> {
+        Err(PasswordCheckError::Unavailable(
+            "connection refused".to_string(),
+        ))
+    }
+
+    async fn is_password_reused(
         &self,
         _user_id: u64,
         _password: &str,
@@ -77,4 +167,20 @@ pub fn password_check_in(pool: sqlx::PgPool) -> web::Data<PasswordCheck> {
 /// A password check whose authentication API does not answer.
 pub fn unavailable_password_check() -> web::Data<PasswordCheck> {
     web::Data::new(PasswordCheck::new(Arc::new(UnavailableChecker)))
+}
+
+/// A password check that says every new password was used recently (MAIR-1418).
+pub async fn always_reused_password_check() -> web::Data<PasswordCheck> {
+    let pool = get_raw_pool(own_db_url().await).await;
+    web::Data::new(PasswordCheck::new(Arc::new(AlwaysReusedChecker(
+        StoredPasswordChecker { pool },
+    ))))
+}
+
+/// A password check that verifies the current password but cannot answer about the history.
+pub async fn reuse_unavailable_password_check() -> web::Data<PasswordCheck> {
+    let pool = get_raw_pool(own_db_url().await).await;
+    web::Data::new(PasswordCheck::new(Arc::new(ReuseUnavailableChecker(
+        StoredPasswordChecker { pool },
+    ))))
 }

@@ -1,4 +1,5 @@
-use crate::common::fixtures::{create_user, set_task_status};
+use crate::common::fixtures::{create_user, fixture, set_task_status};
+use crate::common::fixtures_db;
 use crate::common::get_smart_db;
 use mairie360_api_lib::smart_db::SmartDatabase;
 use project_api::database::project::create::view::CreateProjectQueryView;
@@ -90,7 +91,7 @@ async fn test_comments_and_history_are_signed_and_read_back() {
     );
     assert_eq!(view.history_total, 2);
     // MAIR-566: the label names the project statuses, `changes` keeps the categories too.
-    assert_eq!(view.history[0].label, "Status changed: À faire → En cours");
+    assert_eq!(view.history[0].label, "Statut : À faire → En cours");
     let changes = view.history[0].changes.clone().expect("status changes");
     assert_eq!(
         changes["status"],
@@ -100,9 +101,49 @@ async fn test_comments_and_history_are_signed_and_read_back() {
         changes["status_name"],
         serde_json::json!({ "from": "À faire", "to": "En cours" })
     );
-    assert_eq!(view.history[1].label, "Task created");
+    assert_eq!(view.history[1].label, "Tâche créée");
     assert_eq!(view.history[1].author.id, format!("user-{author}"));
     assert_eq!(view.history[1].changes, None);
+}
+
+/// MAIR-1418 (ATP F31): a change of priority, due date and assignee is read back with the old
+/// and new values, the agents by their names.
+#[tokio::test]
+async fn mair_1418_history_reads_back_the_old_and_new_values() {
+    let db = get_smart_db().await;
+    let author = create_user("Jeanne", None).await;
+    let assignee = create_user("Marius", None).await;
+    let (project_id, task_id) = create_task(&db, author).await;
+    fixtures_db()
+        .await
+        .execute(fixture(format!(
+            "UPDATE tasks SET priority = 'high', due_date = '2026-10-30 00:00:00', \
+             assigned_to = {assignee}, updated_by = {author} WHERE id = {task_id}"
+        )))
+        .await
+        .unwrap();
+
+    let view = collaboration(&db, project_id, task_id, 100, 0).await;
+    let updated = &view.history[0];
+    assert_eq!(updated.action, "task_updated");
+    assert_eq!(
+        updated.label,
+        "Priorité : Moyenne → Haute · Échéance : aucune → 30/10/2026 \
+         · Responsable : personne → Marius Test"
+    );
+    assert_eq!(
+        updated
+            .details
+            .iter()
+            .map(|change| change.field.as_str())
+            .collect::<Vec<_>>(),
+        ["priority", "due_date", "assigned_to"]
+    );
+    let changes = updated.changes.clone().expect("changes");
+    assert_eq!(
+        changes["assigned_to"],
+        serde_json::json!({ "from": null, "to": assignee })
+    );
 }
 
 #[tokio::test]
