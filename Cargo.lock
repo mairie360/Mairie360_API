@@ -1179,7 +1179,6 @@ dependencies = [
  "sha2 0.11.3",
  "sqlx",
  "subtle",
- "testcontainers",
  "tokio",
  "tokio-postgres",
  "tracing",
@@ -3093,9 +3092,9 @@ dependencies = [
 
 [[package]]
 name = "mairie360_api_lib"
-version = "7.2.5"
+version = "7.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66c359cb9661424e64224c5e39da24155a5b919569eb1b7b80aacb464840ddd0"
+checksum = "4b571253585935995b387f14295fdd490f793e9c6744782d8a46641f5594ba63"
 dependencies = [
  "actix-web",
  "anyhow",
@@ -3206,7 +3205,6 @@ dependencies = [
  "serde",
  "serde_json",
  "serial_test",
- "testcontainers",
  "tokio",
  "tokio-stream",
  "tracing",

@@ -3,12 +3,12 @@
 use std::time::Duration;
 
 use mairie360_api_lib::test_setup::redis_setup::start_redis_container;
+use mairie360_api_lib::test_setup::testcontainers::core::{ContainerPort, WaitFor};
+use mairie360_api_lib::test_setup::testcontainers::runners::AsyncRunner;
+use mairie360_api_lib::test_setup::testcontainers::GenericImage;
+use mairie360_api_lib::test_setup::testcontainers::ImageExt;
 use message_api::realtime::relay::RedisRelay;
 use message_api::realtime::state::{AppState, ChatEvent};
-use testcontainers::core::{ContainerPort, WaitFor};
-use testcontainers::runners::AsyncRunner;
-use testcontainers::GenericImage;
-use testcontainers::ImageExt;
 use tokio::sync::broadcast;
 
 /// Starts the relay of one replica and waits until it is subscribed.
