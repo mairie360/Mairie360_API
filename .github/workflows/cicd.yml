@@ -14,16 +14,19 @@ permissions:
 
 jobs:
   APIs-cicd:
-    uses: mairie360/CICD/.github/workflows/APIs_cicd.yml@v6.2.1
+    uses: mairie360/CICD/.github/workflows/APIs_cicd.yml@v6.3.0
     permissions:
       contents: write
       packages: write
       id-token: write
     with:
       package_name: mairie360-api
-      cicd_version: v6.2.1
+      cicd_version: v6.3.0
       # Integration, ZAP and k6 gates on every push to main.
       main_gates: true
+      # MAIR-1440: smoke subset of the newman collection on pull requests (SMOKE_FOLDERS of
+      # integration_test.sh), on an image built from the PR.
+      pr_smoke: true
     # Only the secrets the reusable workflow declares, never every secret of the caller.
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
