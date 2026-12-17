@@ -9,6 +9,25 @@
 # ghcr.io/mairie360/mairie360-api:dev-<sha> image (the one promoted to staging and prod); when it is
 # empty (local usage) the image is built from development.Dockerfile as mairie360-api:local.
 
+# SMOKE=1 (pull requests, `pr_smoke` of CICD's APIs_cicd.yml, MAIR-1440): newman plays only the
+# folders of SMOKE_FOLDERS (independent journeys: they set no variable another folder reads) and
+# stops before the WebSocket journey and the "OpenAPI coverage" request, which need the whole
+# collection. Without SMOKE the full collection runs, as on main and in the staging gates.
+SMOKE_FOLDERS=(
+    "Service"
+    "Every secured operation refuses a missing JWT"
+    "Auth"
+    "Project"
+)
+NEWMAN_FOLDER_ARGS=""
+if [ "${SMOKE:-}" = "1" ]; then
+    for folder in "${SMOKE_FOLDERS[@]}"; do
+        NEWMAN_FOLDER_ARGS+=" --folder \"${folder}\""
+    done
+    echo "==> SMOKE=1: newman plays only:${NEWMAN_FOLDER_ARGS}"
+fi
+export NEWMAN_FOLDER_ARGS
+
 COMPOSE_FILE="docker-compose-integration.yml"
 SERVICE_NAME="newman"
 
@@ -51,7 +70,7 @@ EXIT_CODE=$?
 
 # newman cannot open a WebSocket, so the journey over GET /api/v1/chats/ws (frames, ACL,
 # eviction) runs next, on the same stack, once the collection passed.
-if [ "$EXIT_CODE" -eq 0 ]; then
+if [ "$EXIT_CODE" -eq 0 ] && [ "${SMOKE:-}" != "1" ]; then
     echo "==> [2/4] Running the WebSocket journey..."
     docker compose -f "$COMPOSE_FILE" --profile journey run --rm ws-journey
     EXIT_CODE=$?
