@@ -1,14 +1,15 @@
 use actix_web::http::StatusCode;
 use actix_web::{post, web, HttpResponse, Responder, ResponseError};
 use mairie360_api_lib::database::db_interface::id_from_sql;
+use mairie360_api_lib::database::error::DbError;
 use mairie360_api_lib::error::ApiLibError;
 use mairie360_api_lib::security::AdminUser;
 use mairie360_api_lib::smart_db::SmartTransaction;
 use mairie360_api_lib::state::AppState;
 
 use crate::database::admin::formations::create_course::view::CreateCourseQueryView;
-use crate::database::admin::formations::save_file::view::SaveFileQueryView;
-use crate::database::admin::formations::save_module::view::SaveModuleQueryView;
+use crate::database::admin::formations::save_file::view::SaveFilesQueryView;
+use crate::database::admin::formations::save_module::view::SaveModulesQueryView;
 use std::collections::HashMap;
 
 use crate::endpoints::v1::admin::formations::post::view::{CourseBody, CourseIdView};
@@ -82,32 +83,38 @@ pub async fn save_modules(
     body: &CourseBody,
     sizes: &HashMap<String, u64>,
 ) -> Result<Vec<u64>, ApiLibError> {
-    let mut saved = Vec::with_capacity(body.modules.len());
-    for (m, module) in body.modules.iter().enumerate() {
-        let module_id: i32 = tx
-            .fetch_scalar(&SaveModuleQueryView::new(
-                formation_id,
-                module.id,
-                &module.fields(position(m)),
-            ))
-            .await?;
+    // Two write statements whatever the size of the course (MAIR-1432): every module, then every
+    // file once the ids of the modules are known.
+    let modules: Vec<_> = body
+        .modules
+        .iter()
+        .enumerate()
+        .map(|(m, module)| (module.id, module.fields(position(m))))
+        .collect();
+    let module_ids: Vec<i32> = tx
+        .fetch_one(&SaveModulesQueryView::new(formation_id, &modules))
+        .await?;
+    // A module that was not saved (an id outside the course) leaves a gap: the caller checked the
+    // ids under the lock of the course row, so this only guards against a broken invariant.
+    if module_ids.len() != modules.len() {
+        return Err(ApiLibError::from(DbError::NotFound));
+    }
+
+    let mut files = Vec::new();
+    for (module, module_id) in body.modules.iter().zip(&module_ids) {
         for (f, file) in module.files.iter().enumerate() {
             let mut fields = file.fields(position(f));
             fields.file_size_bytes = fields
                 .file_key
                 .as_ref()
                 .and_then(|key| sizes.get(key).copied());
-            let _: i32 = tx
-                .fetch_scalar(&SaveFileQueryView::new(
-                    id_from_sql(module_id),
-                    file.id,
-                    &fields,
-                ))
-                .await?;
+            files.push((id_from_sql(*module_id), file.id, fields));
         }
-        saved.push(id_from_sql(module_id));
     }
-    Ok(saved)
+    if !files.is_empty() {
+        tx.execute(&SaveFilesQueryView::new(&files)).await?;
+    }
+    Ok(module_ids.into_iter().map(id_from_sql).collect())
 }
 
 async fn trigger_create_formation(

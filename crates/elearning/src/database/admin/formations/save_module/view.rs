@@ -10,21 +10,37 @@ pub struct ModuleFields {
     pub sort_order: i32,
 }
 
-/// Inserts a module in a course (`module_id` `None`) or updates one of its modules; `fetch_scalar`
-/// reads the id of the module. An update of a module that is not in the course writes nothing and
-/// returns no row (the caller checked the ids first, under the lock of the course row).
+/// A module of a batch: `id` is set for a module of the course to update, `None` for a new one.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+struct ModuleRow<'a> {
+    id: Option<i32>,
+    #[serde(flatten)]
+    fields: &'a ModuleFields,
+}
+
+/// Inserts and updates every module of a course in one statement (MAIR-1432): a module with an
+/// id is updated, the others are inserted, and `fetch_one::<Vec<i32>>` reads the ids of the
+/// modules in the order of the batch. An update of a module that is not in the course writes
+/// nothing and leaves no id (the caller checked the ids first, under the lock of the course row),
+/// so the answer is shorter than the batch.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct SaveModuleQueryView {
+pub struct SaveModulesQueryView {
     params: Vec<QueryParam>,
 }
 
-impl SaveModuleQueryView {
-    pub fn new(formation_id: u64, module_id: Option<u64>, fields: &ModuleFields) -> Self {
+impl SaveModulesQueryView {
+    pub fn new(formation_id: u64, modules: &[(Option<u64>, ModuleFields)]) -> Self {
+        let rows: Vec<ModuleRow> = modules
+            .iter()
+            .map(|(id, fields)| ModuleRow {
+                id: id.map(id_to_sql),
+                fields,
+            })
+            .collect();
         Self {
             params: vec![
                 QueryParam::I32(id_to_sql(formation_id)),
-                QueryParam::OptionI32(module_id.map(id_to_sql)),
-                QueryParam::Text(serde_json::to_string(fields).unwrap_or_default()),
+                QueryParam::Text(serde_json::to_string(&rows).unwrap_or_default()),
             ],
         }
     }
@@ -34,23 +50,34 @@ impl SaveModuleQueryView {
     }
 }
 
-impl ApiRequestDto for SaveModuleQueryView {
+impl ApiRequestDto for SaveModulesQueryView {
     fn query_sql(&self) -> &'static str {
+        // New rows get their ids in the order of `ORDER BY idx` (one sequence, drawn row by row),
+        // so ranking the new ids and the new positions pairs them again.
         "WITH input AS ( \
-            SELECT $3::jsonb AS j \
+            SELECT t.ord::int AS idx, (t.j->>'id')::int AS id, t.j->>'name' AS name, \
+                t.j->>'description' AS description, (t.j->>'sort_order')::int AS sort_order \
+            FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS t(j, ord) \
          ), updated AS ( \
-            UPDATE course_modules SET title = i.j->>'name', content = i.j->>'description', \
-                sort_order = (i.j->>'sort_order')::int \
+            UPDATE course_modules m SET title = i.name, content = i.description, \
+                sort_order = i.sort_order \
             FROM input i \
-            WHERE id = $2 AND course_id = $1 \
-            RETURNING id \
+            WHERE m.id = i.id AND m.course_id = $1 \
+            RETURNING m.id, i.idx \
          ), inserted AS ( \
             INSERT INTO course_modules (course_id, title, content, sort_order) \
-            SELECT $1, j->>'name', j->>'description', (j->>'sort_order')::int \
-            FROM input WHERE $2::int IS NULL \
+            SELECT $1, name, description, sort_order FROM input WHERE id IS NULL ORDER BY idx \
             RETURNING id \
+         ), new_ids AS ( \
+            SELECT id, row_number() OVER (ORDER BY id) AS rn FROM inserted \
+         ), new_positions AS ( \
+            SELECT idx, row_number() OVER (ORDER BY idx) AS rn FROM input WHERE id IS NULL \
          ) \
-         SELECT id FROM updated UNION ALL SELECT id FROM inserted"
+         SELECT COALESCE(jsonb_agg(r.id ORDER BY r.idx), '[]'::jsonb) FROM ( \
+            SELECT id, idx FROM updated \
+            UNION ALL \
+            SELECT n.id, p.idx FROM new_ids n JOIN new_positions p USING (rn) \
+         ) r"
     }
 
     fn query_params(&self) -> &[QueryParam] {
