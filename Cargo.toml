@@ -40,6 +40,11 @@ sqlx = { version = "0.9", default-features = false, features = ["postgres"] }
 # Feeds the in-memory span exporter of `tests/telemetry_test.rs`.
 tracing-subscriber = "0.3.23"
 
+# TODO MAIR-1461: drop once API_lib 7.4.0 is released (the `features` module), and bump the
+# `mairie360_api_lib` requirement of every crate to it.
+[patch.crates-io]
+mairie360_api_lib = { git = "https://github.com/mairie360/API_lib", branch = "claude/bold-maxwell-bhw2le" }
+
 
 [profile.dev]
 opt-level = 0

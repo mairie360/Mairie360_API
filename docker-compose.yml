@@ -262,6 +262,9 @@ services:
       # The key pair of the session tokens comes from the shell: `source ./test_secrets.sh` before
       # `docker compose up --watch` (a fresh pair, and `sign_jwt <sub> <role> <ttl>` to sign a token).
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?JWT_PUBLIC_KEY must be set, run `source ./test_secrets.sh` first}
+      # Feature flags (MAIR-1461): every feature on in the local and test stacks; Deploiment sets
+      # `*` in dev and staging and the validated list in prod.
+      FEATURE_FLAGS: "*"
     depends_on:
       auth-ready:
         condition: service_completed_successfully
