@@ -67,32 +67,22 @@ impl GetProjectsQueryView {
 }
 
 impl ApiRequestDto for GetProjectsQueryView {
+    // `matched` and `filtered` only read the columns of `projects` the filters, the order and the
+    // counters need. The details of a project (task counters, the caller's role, whether they
+    // manage it, its members) are computed for the rows of the page only: an Admin sees every
+    // project, and computing them for all of them made the list the slowest read of the module
+    // (k6 `project` gate). The task due date is read in the filters only when a due-date filter
+    // is set (`CASE` evaluates its branches lazily).
     fn query_sql(&self) -> &'static str {
         concat!(
             "WITH matched AS MATERIALIZED ( \
                 SELECT p.id, p.title, p.description, p.status, p.created_at, \
-                       COALESCE(a.tasks_total, 0) AS tasks_total, \
-                       COALESCE(a.tasks_completed, 0) AS tasks_completed, \
                        p.priority::text AS priority, \
-                       a.next_due_date AS due_date, \
                        p.budget_voted, p.budget_committed, p.responsible_id, \
-                       p.due_date AS deadline, \
-                       ",
-            crate::caller_project_role_sql!(),
-            " AS my_role, ",
-            crate::manages_project_sql!(),
-            " AS can_manage \
+                       p.due_date AS deadline \
                 FROM projects p \
-                LEFT JOIN LATERAL ( \
-                    SELECT count(*) AS tasks_total, \
-                           count(*) FILTER (WHERE t.status = 'completed') AS tasks_completed, \
-                           min(t.due_date) AS next_due_date \
-                    FROM tasks t WHERE t.project_id = p.id) a ON true \
                 WHERE ",
             crate::project_visible_to_user_sql!(),
-            // Case-insensitive substring of the title or the description. `ILIKE` lets the GIN
-            // trigram indexes of both columns serve it; `\`, `%` and `_` of the term are escaped
-            // so they only match themselves.
             " AND ($2 = '' OR p.title ILIKE '%' || replace(replace(replace($2, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%' ESCAPE '\\' \
                      OR p.description ILIKE '%' || replace(replace(replace($2, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%' ESCAPE '\\') \
                   AND ($3 = '' OR (CASE WHEN p.status::text IN ('todo', 'active', 'review', 'suspended', 'completed') \
@@ -100,12 +90,14 @@ impl ApiRequestDto for GetProjectsQueryView {
              ), filtered AS MATERIALIZED ( \
                 SELECT * FROM matched m \
                 WHERE ($4 = '' OR m.priority = ANY (string_to_array($4, ','))) \
-                  AND (NULLIF($5, '')::timestamptz IS NULL \
-                       OR COALESCE(m.deadline::timestamp, m.due_date) \
-                          <= NULLIF($5, '')::timestamptz AT TIME ZONE 'UTC') \
-                  AND (NULLIF($6, '')::timestamptz IS NULL \
-                       OR COALESCE(m.deadline::timestamp, m.due_date) \
-                          >= NULLIF($6, '')::timestamptz AT TIME ZONE 'UTC') \
+                  AND (CASE WHEN NULLIF($5, '') IS NULL THEN true \
+                       ELSE COALESCE(m.deadline::timestamp, \
+                                     (SELECT min(t.due_date) FROM tasks t WHERE t.project_id = m.id)) \
+                            <= NULLIF($5, '')::timestamptz AT TIME ZONE 'UTC' END) \
+                  AND (CASE WHEN NULLIF($6, '') IS NULL THEN true \
+                       ELSE COALESCE(m.deadline::timestamp, \
+                                     (SELECT min(t.due_date) FROM tasks t WHERE t.project_id = m.id)) \
+                            >= NULLIF($6, '')::timestamptz AT TIME ZONE 'UTC' END) \
              ), page AS ( \
                 SELECT * FROM filtered \
                 ORDER BY created_at DESC NULLS LAST, id DESC LIMIT $7 OFFSET $8 \
@@ -129,9 +121,16 @@ impl ApiRequestDto for GetProjectsQueryView {
                 'items', COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.created_at DESC NULLS LAST, r.id DESC) \
                     FROM ( \
                         SELECT pg.id, pg.title, pg.description, pg.status, pg.created_at, \
-                               pg.tasks_total, pg.tasks_completed, pg.priority, \
-                               pg.due_date AT TIME ZONE 'UTC' AS due_date, \
-                               pg.budget_voted, pg.budget_committed, pg.my_role, pg.can_manage, \
+                               COALESCE(a.tasks_total, 0) AS tasks_total, \
+                               COALESCE(a.tasks_completed, 0) AS tasks_completed, \
+                               pg.priority, \
+                               a.next_due_date AT TIME ZONE 'UTC' AS due_date, \
+                               pg.budget_voted, pg.budget_committed, \
+                               ",
+            crate::caller_project_role_sql!(),
+            " AS my_role, ",
+            crate::manages_project_sql!(),
+            " AS can_manage, \
                                pg.deadline, \
                                ",
             crate::responsible_sql!("pg.responsible_id"),
@@ -150,7 +149,13 @@ impl ApiRequestDto for GetProjectsQueryView {
                                                WHERE pm.project_id = pg.id \
                                                ORDER BY u.last_name, u.first_name, u.id LIMIT 5) m), \
                                         '[]'::jsonb) AS members \
-                        FROM page pg) r), '[]'::jsonb))"
+                        FROM page pg \
+                        JOIN projects p ON p.id = pg.id \
+                        LEFT JOIN LATERAL ( \
+                            SELECT count(*) AS tasks_total, \
+                                   count(*) FILTER (WHERE t.status = 'completed') AS tasks_completed, \
+                                   min(t.due_date) AS next_due_date \
+                            FROM tasks t WHERE t.project_id = pg.id) a ON true) r), '[]'::jsonb))"
         )
     }
 
