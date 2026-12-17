@@ -468,3 +468,22 @@ fn the_shared_embedded_engine_is_built_once() {
         &DocumentEngine::shared_embedded()
     ));
 }
+
+/// A checkout of mairie360/Templates reads like its archive: only `templates/`, `fonts/` and
+/// `assets/`, never `.git` or the README. In the target directory of cargo, not the shared
+/// temporary one.
+#[test]
+fn a_directory_reads_like_a_bundle() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("documents-bundle-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("templates/a")).unwrap();
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(dir.join("templates/a/template.typ"), "Hello").unwrap();
+    std::fs::write(dir.join(".git/config"), "ignored").unwrap();
+    std::fs::write(dir.join("README.md"), "ignored").unwrap();
+    let bundle = Bundle::from_dir(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(bundle.version(), "local");
+    assert_eq!(bundle.documents(), vec!["a".to_string()]);
+    assert_eq!(bundle.files().len(), 2);
+}
