@@ -69,6 +69,10 @@ pub struct ChatView {
     /// Sending date of that message; `null` for a chat without message.
     #[schema(value_type = Option<String>, format = DateTime, example = "2026-09-16T09:12:00.482113Z", nullable = true, required = true)]
     last_message_at: Option<DateTime<Utc>>,
+    /// Whether the other participant of a direct chat is connected to the platform (a WebSocket
+    /// open on `/api/v1/chats/ws`). `null` for a group chat.
+    #[schema(example = json!(true), nullable = true, required = true)]
+    contact_online: Option<bool>,
 }
 
 impl ChatView {
@@ -91,7 +95,17 @@ impl ChatView {
             last_activity_at,
             last_message: None,
             last_message_at: None,
+            contact_online: None,
         }
+    }
+
+    /// Records whether the contact of a direct chat is connected.
+    pub fn set_contact_online(&mut self, online: bool) {
+        self.contact_online = Some(online);
+    }
+
+    pub fn contact_online(&self) -> Option<bool> {
+        self.contact_online
     }
 
     /// The latest message written by a member and not deleted, system notes skipped (none for a chat without one).
@@ -263,6 +277,10 @@ impl GetChatsResultView {
 
     pub fn chats(&self) -> &[ChatView] {
         &self.chats
+    }
+
+    pub fn chats_mut(&mut self) -> &mut [ChatView] {
+        &mut self.chats
     }
 
     pub fn has_more(&self) -> bool {

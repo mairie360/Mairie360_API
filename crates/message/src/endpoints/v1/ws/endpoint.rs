@@ -12,6 +12,7 @@ use mairie360_api_lib::security::AuthenticatedUser;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+use crate::realtime::presence;
 use crate::realtime::state::{AppState, ChatSignal, Connection};
 use crate::realtime::supervision::{
     expiry, still_valid, time_left, PING_INTERVAL, REVALIDATE_INTERVAL,
@@ -225,6 +226,7 @@ pub async fn serve(
     revalidate.tick().await;
     let expired = expiry(credentials.expires_in);
     tokio::pin!(expired);
+    presence::mark_online(&credentials.api_state, credentials.user_id).await;
     let mut last_pong = Instant::now();
 
     let cause = loop {
@@ -268,6 +270,7 @@ pub async fn serve(
                 if session.ping(b"").await.is_err() {
                     break CloseCause::ClientLeft;
                 }
+                presence::mark_online(&credentials.api_state, credentials.user_id).await;
             }
             _ = revalidate.tick() => {
                 if !still_valid(&credentials.jwt, &credentials.api_state, credentials.user_id).await {

@@ -1,3 +1,5 @@
+use crate::realtime::presence;
+use crate::realtime::state::AppState as RealtimeState;
 use actix_web::http::StatusCode;
 use actix_web::{get, web, HttpResponse, Responder, ResponseError};
 use mairie360_api_lib::security::AuthenticatedUser;
@@ -218,13 +220,15 @@ async fn trigger_get_chat(
 #[get("/")]
 pub async fn get_chat(
     state: web::Data<AppState>,
+    realtime: web::Data<RealtimeState>,
     user: AuthenticatedUser,
     params: web::Path<ChatPathParams>,
     query: ValidatedQuery<GetChatQuery>,
 ) -> Result<impl Responder, GetChatError> {
     let chat_id = params.chat_id;
     require_chat_access(&state, chat_id, user.id).await?;
-    let result = trigger_get_chat(state, chat_id, user.id, query.into_inner()).await?;
+    let mut result = trigger_get_chat(state.clone(), chat_id, user.id, query.into_inner()).await?;
+    presence::annotate(&realtime, &state, std::slice::from_mut(result.chat_mut())).await;
     Ok(HttpResponse::Ok().json(result))
 }
 

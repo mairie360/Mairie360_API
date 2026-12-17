@@ -790,6 +790,10 @@ impl GetChatResultView {
         &self.chat
     }
 
+    pub fn chat_mut(&mut self) -> &mut ChatView {
+        &mut self.chat
+    }
+
     pub fn messages(&self) -> &[MessageView] {
         &self.messages
     }
