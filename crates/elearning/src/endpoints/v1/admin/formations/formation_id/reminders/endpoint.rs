@@ -53,27 +53,45 @@ async fn trigger_send_reminders(
     admin_id: u64,
     formation_id: u64,
     body: SendRemindersView,
-) -> Result<SendRemindersResultView, SendRemindersError> {
-    // Checks and inserts in one statement (MAIR-420).
+) -> Result<(SendRemindersResultView, notification::Emitted), SendRemindersError> {
+    // Checks and inserts in one statement (MAIR-420), then the notification of every agent
+    // reminded (MAIR-1396) in the same transaction: both are recorded or none.
+    let database_error = || log_error("trigger_send_reminders", SendRemindersError::DatabaseError);
+    let mut tx = state
+        .get_smart_db()
+        .begin()
+        .await
+        .map_err(database_error())?;
     let view = SendRemindersQueryView::new(formation_id, body.user_ids(), admin_id);
-    let outcome: SendRemindersRow =
-        state
-            .get_smart_db()
-            .fetch_one(&view)
-            .await
-            .map_err(log_error(
-                "trigger_send_reminders",
-                SendRemindersError::DatabaseError,
-            ))?;
+    let outcome: SendRemindersRow = tx.fetch_one(&view).await.map_err(database_error())?;
     if !outcome.course_exists() {
         return Err(SendRemindersError::NotFound);
     }
     if !outcome.mandatory() {
         return Err(SendRemindersError::NotMandatory);
     }
-    Ok(SendRemindersResultView {
-        sent: u64::try_from(outcome.sent()).unwrap_or_default(),
-    })
+    let inputs: Vec<notification::NotificationInput> = outcome
+        .reminded()
+        .into_iter()
+        .map(|user_id| {
+            notification::NotificationInput::training_reminder(
+                user_id,
+                admin_id,
+                formation_id,
+                outcome.title(),
+            )
+        })
+        .collect();
+    let notified = notification::emit_all(&mut tx, &inputs)
+        .await
+        .map_err(database_error())?;
+    tx.commit().await.map_err(database_error())?;
+    Ok((
+        SendRemindersResultView {
+            sent: u64::try_from(outcome.sent()).unwrap_or_default(),
+        },
+        notified,
+    ))
 }
 
 #[utoipa::path(
@@ -160,16 +178,18 @@ async fn trigger_send_reminders(
 #[post("/reminders/")]
 pub async fn send_reminders(
     state: web::Data<AppState>,
+    notifier: Option<web::Data<notification::NotificationHub>>,
     auth_user: AdminUser,
     params: web::Path<AdminFormationIdParams>,
     body: ValidatedJson<SendRemindersView>,
 ) -> Result<impl Responder, SendRemindersError> {
-    let result = trigger_send_reminders(
+    let (result, notified) = trigger_send_reminders(
         state,
         auth_user.id,
         params.formation_id(),
         body.into_inner(),
     )
     .await?;
+    notification::publish(notifier.as_ref().map(|hub| hub.get_ref()), notified).await;
     Ok(HttpResponse::Ok().json(result))
 }

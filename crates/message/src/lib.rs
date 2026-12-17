@@ -36,7 +36,7 @@ impl MessageModule {
     /// delivers them to the connections of this instance. Call it once, inside the runtime.
     #[must_use]
     pub fn start(state: web::Data<AppState>, redis_url: &str) -> Self {
-        let relay = RedisRelay::new(redis_url);
+        let relay = RedisRelay::new(redis_url, realtime::relay::CHANNEL);
         let (bus_tx, _bus_rx) = tokio::sync::broadcast::channel(100);
         if let Some(relay) = &relay {
             tokio::spawn(relay.clone().run(bus_tx.clone()));

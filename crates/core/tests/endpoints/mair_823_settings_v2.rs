@@ -342,3 +342,47 @@ async fn mair_823_new_preferences_through_the_routes() {
     assert_eq!(body["login_alerts"], json!(true));
     assert_eq!(body["email"], Value::Null);
 }
+
+/// MAIR-1397: the agent chooses how the notifications are e-mailed (one each or a digest) and
+/// whether the training reminders notify them; any other frequency is refused.
+#[tokio::test]
+async fn mair_1397_email_frequency_and_training_through_the_routes() {
+    let (state, raw, _redis) = setup().await;
+    let app = init_app!(state);
+    let (user, _) = create_account(&raw).await;
+    let (_, jwt) = open_session(user).await;
+    let patch = |body: Value| {
+        test::TestRequest::patch()
+            .uri("/api/v1/user/me/notifications/")
+            .insert_header(("Authorization", format!("Bearer {jwt}")))
+            .set_json(body)
+            .to_request()
+    };
+
+    let resp = test::call_service(
+        &app,
+        patch(json!({ "email_frequency": "daily", "training": false })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["email_frequency"], json!("daily"));
+    assert_eq!(body["training"], json!(false));
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT email_frequency FROM user_notification_settings WHERE user_id = $1",
+    )
+    .bind(i32::try_from(user).unwrap())
+    .fetch_one(&raw)
+    .await
+    .unwrap();
+    assert_eq!(stored.as_deref(), Some("daily"));
+
+    let resp = test::call_service(&app, patch(json!({ "email_frequency": "weekly" }))).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // `null` puts the default back (one e-mail each); the other field is kept.
+    let resp = test::call_service(&app, patch(json!({ "email_frequency": null }))).await;
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["email_frequency"], Value::Null);
+    assert_eq!(body["training"], json!(false));
+}

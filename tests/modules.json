@@ -28,5 +28,8 @@
   "elearning": [
     "/api/v1/formations",
     "/api/v1/admin/elearning"
+  ],
+  "notification": [
+    "/api/v1/notifications"
   ]
 }

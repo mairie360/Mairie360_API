@@ -34,6 +34,8 @@ x-common-env: &common-env
   RESEND_BASE_URL: "http://fake-resend:8080"
   EMAIL_DOMAIN: "mairie360.local"
   EMAIL_SENDER_NAME: "Mairie 360 (test)"
+  # Links of the notification e-mails (MAIR-1397): the front of the stack.
+  APP_PUBLIC_URL: "http://localhost:5000"
   # The load signs in and sends e-mails far beyond the per-route budgets of the Core module.
   RESEND_RATE_LIMIT: "100000"
   RATE_LIMIT_ENABLED: "false"

@@ -1,0 +1,31 @@
+# The Notification module of the Mairie 360 API (MAIR-1394, epic MAIR-1392): the notifications of an
+# agent, written by the other modules in the transaction of their action (`emit`), listed and
+# consumed by the agent, pushed on a WebSocket per agent and sent by e-mail (immediately or in a
+# digest). A library: the server crate starts `NotificationModule`, mounts `endpoints::mount` and
+# merges `endpoints::swagger::ApiDoc`.
+[package]
+name = "notification"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+actix-web = "4"
+mairie360_api_lib = { version = "7.3.2", features = ["otel", "tracing-actix"] }
+# Relay, connection registry and WebSocket loop shared with the Message module (MAIR-1395).
+realtime_delivery = { path = "../realtime_delivery" }
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.140"
+tokio = { version = "1.46.0", features = ["full"] }
+tracing = "0.1.44"
+utoipa = { version = "6", features = ["actix_extras", "yaml"] }
+
+[dev-dependencies]
+mairie360_api_lib = { version = "7.3.2", features = ["test-utils"] }
+actix-test = "0.1"
+awc = "3"
+actix-codec = "0.5"
+futures-util = "0.3"
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
+# Fixtures only (seeding accounts and back-dating rows), on the superuser URL of the test database.
+sqlx = { version = "0.9.0", default-features = false, features = ["postgres", "runtime-tokio"] }

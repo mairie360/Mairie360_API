@@ -116,6 +116,10 @@ fn modules() -> Vec<(&'static str, Value)> {
             module_json(message_api::endpoints::swagger::ApiDoc::openapi()),
         ),
         (
+            "Notification",
+            module_json(notification::endpoints::swagger::ApiDoc::openapi()),
+        ),
+        (
             "Project",
             module_json(project_api::endpoints::swagger::ApiDoc::openapi()),
         ),

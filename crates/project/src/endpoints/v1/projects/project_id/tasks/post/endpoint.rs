@@ -88,7 +88,7 @@ async fn trigger_create_task(
     user_id: u64,
     project_id: u64,
     view: CreateTaskView,
-) -> Result<CreateTaskResultView, CreateTaskError> {
+) -> Result<(CreateTaskResultView, notification::Emitted), CreateTaskError> {
     let name = view.name().to_string();
 
     // Optional status and priority: defaults of the table (todo, medium).
@@ -137,11 +137,31 @@ async fn trigger_create_task(
         return Err(CreateTaskError::AssigneeNotInProject);
     }
 
-    Ok(CreateTaskResultView {
-        task_id: id_from_sql(result),
-        name,
-        description,
-    })
+    let task_id = id_from_sql(result);
+    // The assignee learns it on every screen (MAIR-1396), unless they assigned it to themselves.
+    let notified = match view.assigned_to() {
+        Some(assignee) => notification::emit(
+            tx,
+            &notification::NotificationInput::task_assigned(
+                *assignee, user_id, project_id, task_id, &name,
+            ),
+        )
+        .await
+        .map_err(|e| {
+            classify_db_error("projects/project_id/tasks/post notification", &e);
+            CreateTaskError::DatabaseError
+        })?,
+        None => notification::Emitted::default(),
+    };
+
+    Ok((
+        CreateTaskResultView {
+            task_id,
+            name,
+            description,
+        },
+        notified,
+    ))
 }
 
 #[utoipa::path(
@@ -240,6 +260,7 @@ async fn trigger_create_task(
 #[post("/")]
 pub async fn create_task(
     state: web::Data<AppState>,
+    notifier: Option<web::Data<notification::NotificationHub>>,
     auth_user: AuthenticatedUser,
     view: ValidatedJson<CreateTaskView>,
     params: web::Path<ProjectPathParams>,
@@ -253,8 +274,10 @@ pub async fn create_task(
     )
     .await?;
     let view = view.into_inner();
-    let result = trigger_create_task(&mut tx, auth_user.id, params.project_id, view).await?;
+    let (result, notified) =
+        trigger_create_task(&mut tx, auth_user.id, params.project_id, view).await?;
     commit(tx, "projects/project_id/tasks/post").await?;
+    notification::publish(notifier.as_ref().map(|hub| hub.get_ref()), notified).await;
     Ok(HttpResponse::Ok().json(result))
 }
 

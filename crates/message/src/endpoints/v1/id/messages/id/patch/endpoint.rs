@@ -18,7 +18,7 @@ use crate::endpoints::v1::id::get::view::MessageView;
 use crate::endpoints::v1::id::messages::id::patch::view::PatchMessageView;
 use crate::endpoints::v1::id::messages::id::MessagePathParams;
 use crate::endpoints::v1::id::messages::tags::{
-    check_tags, mention_recipients, write_tags, TagsFailure,
+    check_tags, mention_recipients, notify_mentions, write_tags, TagsFailure,
 };
 use crate::endpoints::validation::ValidatedJson;
 
@@ -75,10 +75,11 @@ impl ResponseError for PatchMessageError {
     }
 }
 
-/// The message edited and the members it newly mentions.
+/// The message edited, the members it newly mentions and their notifications.
 struct Patched {
     message: MessageView,
     newly_mentioned: Vec<u64>,
+    notifications: notification::Emitted,
 }
 
 async fn trigger_patch_message(
@@ -130,6 +131,8 @@ async fn trigger_patch_message(
     } else {
         Vec::new()
     };
+    let notifications =
+        notify_mentions(tx, chat_id, author_id, message_id, &newly_mentioned).await?;
     let message: Message = tx
         .fetch_one(&GetMessageQueryView::new(chat_id, message_id))
         .await
@@ -140,6 +143,7 @@ async fn trigger_patch_message(
     Ok(Patched {
         message: MessageView::from(message),
         newly_mentioned,
+        notifications,
     })
 }
 
@@ -156,7 +160,7 @@ async fn trigger_patch_message(
                    **Mentions and links** (MAIR-1155): `mentions`, `mentions_everyone`, `group_mentions` and \
                    `links` follow the rules of `POST /api/v1/chats/{chat_id}/messages/`; each one **absent keeps** what the \
                    message has, each one **present replaces** it (`[]` / `false` clears it). The members the edit \
-                   newly mentions get a `MENTIONED` signal.\n\n \
+                   newly mentions get a `MENTIONED` signal and a `mention` notification.\n\n \
                    **Only the author of the message may edit it**, administrators included: anyone else gets \
                    `403` (an administrator may delete a message, never rewrite it). A caller who is neither a \
                    member of the chat nor an administrator gets the same `404` as for an unknown chat. \
@@ -240,6 +244,7 @@ async fn trigger_patch_message(
 pub async fn patch_message(
     state: web::Data<AppState>,
     sse_state: web::Data<crate::realtime::state::AppState>,
+    notifier: Option<web::Data<notification::NotificationHub>>,
     auth_user: AuthenticatedUser,
     params: web::Path<MessagePathParams>,
     view: ValidatedJson<PatchMessageView>,
@@ -271,6 +276,11 @@ pub async fn patch_message(
             ))
             .await;
     }
+    notification::publish(
+        notifier.as_ref().map(|hub| hub.get_ref()),
+        patched.notifications,
+    )
+    .await;
     Ok(HttpResponse::Ok().json(patched.message))
 }
 

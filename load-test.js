@@ -17,7 +17,7 @@
 // aborts it at init.
 //
 // One module at a time: `K6_MODULE` (`server`, `core`, `project`, `calendar`, `message`,
-// `elearning`) keeps the handlers, fixtures and scenarios of that module only, and the coverage is
+// `elearning`, `notification`) keeps the handlers, fixtures and scenarios of that module only, and the coverage is
 // checked against its operations. performance_test.sh runs the modules one after the other, each
 // on a fresh stack seeded with `init-perf/<module>.sql`, so that neither Postgres nor k6 holds
 // the load of every module at once. Without `K6_MODULE` everything runs together (stress runs).
@@ -37,6 +37,7 @@ import * as calendar from '/k6/calendar.js';
 import * as core from '/k6/core.js';
 import * as elearning from '/k6/elearning.js';
 import * as message from '/k6/message.js';
+import * as notification from '/k6/notification.js';
 import * as project from '/k6/project.js';
 
 // EdDSA JWT of the Admin (sub=1, seeded by liquibase), signed by performance_test.sh with the run's
@@ -66,7 +67,7 @@ const server = {
   },
 };
 
-const ALL_MODULES = { calendar, core, elearning, message, project, server };
+const ALL_MODULES = { calendar, core, elearning, message, notification, project, server };
 
 /** The module to run alone, or every module without `K6_MODULE`. */
 const ONLY = __ENV.K6_MODULE || '';
@@ -292,6 +293,7 @@ export const calendarRushScenario = calendar.calendarRushScenario;
 export const chatsRushScenario = message.chatsRushScenario;
 export const formationsRushScenario = elearning.formationsRushScenario;
 export const websocketScenario = message.websocketScenario;
+export const bellRushScenario = notification.bellRushScenario;
 
 export function chatPollScenario(data) {
   message.chatPollScenario(data.message);

@@ -1,2 +1,2 @@
 mod view;
-pub use view::{GetNotificationSettingsQueryView, UserNotificationSettings};
+pub use view::{EmailFrequency, GetNotificationSettingsQueryView, UserNotificationSettings};

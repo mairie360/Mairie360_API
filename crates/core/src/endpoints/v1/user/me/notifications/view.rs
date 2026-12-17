@@ -1,3 +1,4 @@
+use crate::database::users::get_notification_settings::EmailFrequency;
 use crate::database::users::patch_notification_settings::NotificationSettingsPatch;
 use crate::endpoints::v1::user::me::nullable::double_option;
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,15 @@ pub struct PatchNotificationSettingsView {
     #[serde(default, deserialize_with = "double_option")]
     #[schema(value_type = Option<bool>, example = false)]
     login_alerts: Option<Option<bool>>,
+    /// Reminders of mandatory trainings (MAIR-1396).
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<bool>, example = true)]
+    training: Option<Option<bool>>,
+    /// How the notifications are e-mailed (MAIR-1397): `immediate` (one e-mail each, the default),
+    /// `hourly` or `daily` (one digest of those not consumed meanwhile).
+    #[serde(default, deserialize_with = "double_option")]
+    #[schema(value_type = Option<EmailFrequency>, example = "daily")]
+    email_frequency: Option<Option<EmailFrequency>>,
 }
 
 impl PatchNotificationSettingsView {
@@ -56,6 +66,8 @@ impl PatchNotificationSettingsView {
             calendar: self.calendar,
             system_updates: self.system_updates,
             login_alerts: self.login_alerts,
+            training: self.training,
+            email_frequency: self.email_frequency,
         }
     }
 }

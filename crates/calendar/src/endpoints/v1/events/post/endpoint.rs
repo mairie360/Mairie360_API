@@ -114,6 +114,7 @@ use crate::endpoints::v1::events::validate_event_input;
 #[post("/")]
 pub async fn create_event(
     state: web::Data<AppState>,
+    notifier: Option<web::Data<notification::NotificationHub>>,
     auth_user: AuthenticatedUser,
     view: JsonBody<PostEventView>,
 ) -> Result<impl Responder, ApiError> {
@@ -148,7 +149,15 @@ pub async fn create_event(
             Err(error) => return Err(database_error(error)),
         }
     }
+    let invited = crate::endpoints::v1::events::notify_invited(
+        &mut tx,
+        id_from_sql(event_id),
+        auth_user.id,
+        &members,
+    )
+    .await?;
     tx.commit().await.map_err(database_error)?;
+    notification::publish(notifier.as_ref().map(|hub| hub.get_ref()), invited).await;
 
     Ok(HttpResponse::Created().json(PostEventResultView {
         event_id: id_from_sql(event_id),

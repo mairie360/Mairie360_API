@@ -78,6 +78,9 @@ async fn main() -> std::io::Result<()> {
         App::new()
             .app_data(data.clone())
             .app_data(modules_data.clone())
+            // The stream of the notifications, for the modules whose actions notify an agent
+            // (`notification::publish` once their transaction is committed).
+            .app_data(modules.notification.hub.clone())
             .configure(|cfg| core.register(cfg))
             .app_data(rate_limiter.clone())
             // Method and path only, never the query string (MAIR-290, see `request_log`).

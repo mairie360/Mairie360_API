@@ -6,6 +6,7 @@ pub mod delete;
 pub mod edit;
 pub mod get;
 pub mod get_event_members;
+pub mod invitation;
 pub mod model;
 pub mod participation;
 pub mod remove_member;
