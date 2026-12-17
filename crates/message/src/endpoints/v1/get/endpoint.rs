@@ -131,11 +131,12 @@ async fn trigger_get_chats(
 #[get("/")]
 pub async fn get_chats(
     state: web::Data<AppState>,
-    realtime: web::Data<RealtimeState>,
+    realtime: Option<web::Data<RealtimeState>>,
     auth_user: AuthenticatedUser,
     query: ValidatedQuery<ChatListQuery>,
 ) -> Result<impl Responder, GetChatsError> {
     let mut result = trigger_get_chats(state.clone(), auth_user.id, query.into_inner()).await?;
-    presence::annotate(&realtime, &state, result.chats_mut()).await;
+    let realtime = realtime.as_ref().map(|data| data.get_ref());
+    presence::annotate(realtime, &state, result.chats_mut()).await;
     Ok(HttpResponse::Ok().json(result))
 }

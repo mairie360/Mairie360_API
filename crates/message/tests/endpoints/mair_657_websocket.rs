@@ -599,11 +599,11 @@ async fn mair_1483_an_open_socket_records_the_agent_as_online_in_redis() {
     // Read through another replica's eyes: a registry that holds no connection.
     let (bus, _) = tokio::sync::broadcast::channel(1);
     let elsewhere = RealtimeState::new(bus, None);
-    assert!(!presence::is_online(&elsewhere, &state, user).await);
+    assert!(!presence::is_online(Some(&elsewhere), &state, user).await);
 
     let _socket = connect(&srv, user).await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while !presence::is_online(&elsewhere, &state, user).await {
+    while !presence::is_online(Some(&elsewhere), &state, user).await {
         assert!(
             tokio::time::Instant::now() < deadline,
             "the connected agent is not recorded"

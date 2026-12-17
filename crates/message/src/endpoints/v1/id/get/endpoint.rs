@@ -220,7 +220,7 @@ async fn trigger_get_chat(
 #[get("/")]
 pub async fn get_chat(
     state: web::Data<AppState>,
-    realtime: web::Data<RealtimeState>,
+    realtime: Option<web::Data<RealtimeState>>,
     user: AuthenticatedUser,
     params: web::Path<ChatPathParams>,
     query: ValidatedQuery<GetChatQuery>,
@@ -228,7 +228,8 @@ pub async fn get_chat(
     let chat_id = params.chat_id;
     require_chat_access(&state, chat_id, user.id).await?;
     let mut result = trigger_get_chat(state.clone(), chat_id, user.id, query.into_inner()).await?;
-    presence::annotate(&realtime, &state, std::slice::from_mut(result.chat_mut())).await;
+    let realtime = realtime.as_ref().map(|data| data.get_ref());
+    presence::annotate(realtime, &state, std::slice::from_mut(result.chat_mut())).await;
     Ok(HttpResponse::Ok().json(result))
 }
 
