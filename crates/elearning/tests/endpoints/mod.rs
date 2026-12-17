@@ -18,6 +18,7 @@ pub mod mair_1312_admin_extractor;
 pub mod mair_1322_uploads;
 pub mod mair_1323_uncompletion;
 pub mod mair_1339_certificates_cap;
+pub mod mair_1433_reviews;
 pub mod mair_534_negative_cases;
 pub mod mair_680_session_keys;
 pub mod mair_817_learners;

@@ -6,12 +6,19 @@ use crate::endpoints::v1::formations::formation_id::rating::endpoint::__path_rat
 use crate::endpoints::v1::formations::formation_id::rating::view::{
     RateFormationView, RatingResultView,
 };
+use crate::endpoints::v1::formations::formation_id::reviews::endpoint::{
+    __path_list_formation_reviews, __path_publish_formation_review,
+};
+use crate::endpoints::v1::formations::formation_id::reviews::view::{
+    PublishReviewView, ReviewListView, ReviewView,
+};
 use utoipa::OpenApi;
 
 #[derive(OpenApi)]
 #[openapi(nest(
     (path = "/", api = Doc),
     (path = "/rating/", api = RatingDoc),
+    (path = "/reviews/", api = ReviewsDoc),
     (path = "/certificate/", api = CertificateDoc),
     (path = "/{module_id}", api = ModuleIdDoc)
 ))]
@@ -34,3 +41,10 @@ struct RatingDoc;
 #[derive(OpenApi)]
 #[openapi(paths(get_certificate))]
 struct CertificateDoc;
+
+#[derive(OpenApi)]
+#[openapi(
+    paths(list_formation_reviews, publish_formation_review),
+    components(schemas(PublishReviewView, ReviewListView, ReviewView))
+)]
+struct ReviewsDoc;

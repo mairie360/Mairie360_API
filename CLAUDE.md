@@ -130,6 +130,10 @@ formation names the key as the content's `upload_key` (the API checks the object
 (`s3mock`) so that the collection uploads and reads a real file. Its `AdminMiddleware` reads the state of the application, so
 `tests/routing_test.rs` gives one. A k6 module may export `readBudgets` / `writeBudgets` for the operations that need a
 budget of their own.
+Written reviews (MAIR-1433): `GET` / `POST /api/v1/formations/{formation_id}/reviews/` read and publish the
+optional `course_ratings.comment` next to the rating (same rules as the rating: enrolled `403`, completed
+`409`; reading needs the enrolment); the review's id is its author's account id, and the author name is read from
+`users`.
 
 **Core** (`crates/core`): users, the sessions of a signed-in agent, roles, groups, resource access
 and their administration (the sign-in routes live in the authentication API, see above). The
