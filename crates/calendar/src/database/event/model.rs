@@ -115,8 +115,10 @@ impl EventRecurrence {
     /// Checks the rule for an event starting at `start`: the faulty field and the rule it breaks,
     /// or `None` when the rule is valid.
     pub fn invalid_field(&self, start: DateTime<Utc>) -> Option<(&'static str, &'static str)> {
+        // `days_of_week` only makes sense for a weekly rule (MAIR-1439).
         let days_valid = self.days_of_week.as_ref().is_none_or(|days| {
-            !days.is_empty()
+            self.frequency == RecurrenceFrequency::Weekly
+                && !days.is_empty()
                 && days.len() <= 7
                 && days.iter().all(|day| *day <= 6)
                 && days.iter().collect::<std::collections::HashSet<_>>().len() == days.len()
@@ -126,7 +128,7 @@ impl EventRecurrence {
         } else if !days_valid {
             Some((
                 "recurrence.days_of_week",
-                "must hold 1 to 7 distinct days between 0 (Sunday) and 6 (Saturday), or be null",
+                "must hold 1 to 7 distinct days between 0 (Sunday) and 6 (Saturday) for a weekly rule, and be null otherwise",
             ))
         } else if self
             .ends_on
