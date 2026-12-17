@@ -353,7 +353,7 @@ async fn test_task_reads_use_an_index_on_tasks() {
     assert_tasks_read_through_an_index(&plan(&db, &projects).await, "GET /projects");
 }
 
-/// MAIR-1478: beyond 500 visible projects the query walks the tasks by due date instead of
+/// Beyond 500 visible projects the query walks the tasks by due date instead of
 /// reading them project by project. Both sides of the threshold answer the same page, and neither
 /// leaks another user's tasks.
 #[tokio::test]

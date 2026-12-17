@@ -1,4 +1,4 @@
-//! MAIR-1478: deleting a group that an event, a recurrence rule or a course still references
+//! Deleting a group that an event, a recurrence rule or a course still references
 //! answered `500`. It answers `409` and keeps the group; once the reference is handed over the
 //! deletion goes through.
 
