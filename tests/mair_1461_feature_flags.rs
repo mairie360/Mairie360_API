@@ -10,8 +10,8 @@ use std::fs;
 use std::path::Path;
 
 use actix_web::{get, http::StatusCode, test as actix_test, web, App, HttpResponse};
-use mairie360_api::endpoints::health;
-use mairie360_api_lib::features::{feature_gate, FeatureFlags, FEATURE_DISABLED_BODY};
+use mairie360_api::endpoints::{headers::default_headers, health};
+use mairie360_api_lib::features::{feature_gate, FeatureFlags};
 use mairie360_api_lib::security::{AuthenticatedUser, JwtMiddleware};
 use mairie360_api_lib::state::AppState;
 use mairie360_api_lib::test_setup::queries_setup::{get_shared_db, ADMIN_ID};
@@ -43,7 +43,7 @@ struct Answer {
 }
 
 /// Calls `path` on an app shaped like `main.rs`: the flags as app data of the whole application,
-/// the public probes, and the `/api` scope behind `JwtMiddleware` holding the gated feature (inside
+/// its default headers, the public probes, and the `/api` scope behind `JwtMiddleware` holding the gated feature (inside
 /// the JWT gate, as `CLAUDE.md` asks) and a route without a flag.
 async fn call(flags: Option<FeatureFlags>, path: &str, bearer: Option<&str>) -> Answer {
     set_jwt_env();
@@ -53,7 +53,7 @@ async fn call(flags: Option<FeatureFlags>, path: &str, bearer: Option<&str>) -> 
         app = app.app_data(web::Data::new(flags));
     }
     let app = actix_test::init_service(
-        app.service(health::health).service(
+        app.wrap(default_headers()).service(health::health).service(
             web::scope("/api")
                 .wrap(JwtMiddleware)
                 .service(
@@ -95,13 +95,18 @@ async fn admin_token() -> (i32, String) {
     (admin, core_token(admin))
 }
 
+/// A hidden feature answers an empty `404`, like a path no route matches.
 fn assert_hidden(answer: &Answer) {
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
+    assert_eq!(answer.body, "");
+}
+
+/// Same status, same body, same content type.
+fn assert_same_answer(hidden: &Answer, unknown: &Answer) {
     assert_eq!(
-        answer.content_type.as_deref(),
-        Some("text/plain; charset=utf-8")
+        (hidden.status, &hidden.body, &hidden.content_type),
+        (unknown.status, &unknown.body, &unknown.content_type)
     );
-    assert_eq!(answer.body, FEATURE_DISABLED_BODY);
 }
 
 #[actix_web::test]
@@ -133,17 +138,24 @@ async fn mair_1461_a_disabled_feature_looks_like_an_unknown_route() {
     let hidden = call(Some(FeatureFlags::none()), "/api/v1/feature-probe/", None).await;
     let unknown = call(Some(FeatureFlags::none()), "/api/v1/no-such-route/", None).await;
     assert_eq!(hidden.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(unknown.status, StatusCode::UNAUTHORIZED);
+    assert_same_answer(&hidden, &unknown);
 
-    // With one, both are a 404.
+    // With one, both are the same empty 404: nothing tells a disabled feature is mounted.
     let (_, token) = admin_token().await;
+    let hidden = call(
+        Some(FeatureFlags::none()),
+        "/api/v1/feature-probe/",
+        Some(&token),
+    )
+    .await;
     let unknown = call(
         Some(FeatureFlags::none()),
         "/api/v1/no-such-route/",
         Some(&token),
     )
     .await;
-    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_hidden(&hidden);
+    assert_same_answer(&hidden, &unknown);
 }
 
 #[actix_web::test]

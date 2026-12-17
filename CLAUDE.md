@@ -380,9 +380,10 @@ sees them without going through `ModuleStates`.
 - Gating a route: wrap the feature's scope or resource with
   `mairie360_api_lib::features::feature_gate("<flag>")`, **inside** the `/api` scope (in the
   module's `scope()` / `mount`), e.g. `web::scope("/reports").wrap(feature_gate("monthly-reports"))`.
-  While the flag is off it answers `404` `text/plain` `Not found` before the handler; the JWT gate
-  runs first, so a disabled feature answers like a path the API does not serve (`401` without a
-  valid token, `404` with one). A handler that only changes its behaviour reads
+  While the flag is off it answers before the handler with exactly what actix answers for a path
+  no route matches (an empty `404`, completed by `default_headers()` like any other); the JWT gate
+  runs first, so a disabled feature cannot be told from a path the API does not serve (`401`
+  without a valid token, the same `404` with one). A handler that only changes its behaviour reads
   `web::Data<FeatureFlags>` and asks `is_enabled("<flag>")`.
 - A flag name is lowercase kebab-case and named after the feature, never a ticket number
   (`feature_gate` panics on an invalid name when the app is built), and it must be declared in
