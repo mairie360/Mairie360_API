@@ -21224,6 +21224,7 @@
                       "const chats = pm.response.json().chats;",
                       "const direct = chats.find((c) => String(c.id) === String(pm.environment.get('direct_chat_id')));",
                       "pm.test('the direct chat carries a presence: the agent holds no socket', () => pm.expect(direct.contact_online).to.equal(false));",
+                      "pm.test('the direct chat carries the department key of the contact', () => pm.expect(direct).to.have.property('contact_department'));",
                       "pm.test('a group chat has none', () => chats.filter((c) => c.kind === 'group').forEach((c) => pm.expect(c.contact_online).to.equal(null)));"
                     ]
                   }

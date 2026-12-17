@@ -73,6 +73,10 @@ pub struct ChatView {
     /// open on `/api/v1/chats/ws`). `null` for a group chat.
     #[schema(example = json!(true), nullable = true, required = true)]
     contact_online: Option<bool>,
+    /// Names of the groups (departments) of the contact of a direct chat, comma-separated. `null`
+    /// for a group chat or a contact who belongs to none.
+    #[schema(example = "Urban planning", nullable = true, required = true)]
+    contact_department: Option<String>,
 }
 
 impl ChatView {
@@ -96,7 +100,17 @@ impl ChatView {
             last_message: None,
             last_message_at: None,
             contact_online: None,
+            contact_department: None,
         }
+    }
+
+    pub fn with_contact_department(mut self, contact_department: Option<String>) -> Self {
+        self.contact_department = contact_department;
+        self
+    }
+
+    pub fn contact_department(&self) -> Option<&str> {
+        self.contact_department.as_deref()
     }
 
     /// Records whether the contact of a direct chat is connected.
@@ -168,6 +182,7 @@ impl From<GetChatsQueryResultView> for ChatView {
             result.last_activity_at,
         )
         .with_last_message(result.last_message, result.last_message_at)
+        .with_contact_department(result.contact_department)
     }
 }
 
@@ -303,6 +318,7 @@ mod tests {
             last_activity_at: Utc::now(),
             last_message: last_message.map(str::to_string),
             last_message_at: last_message.map(|_| Utc::now()),
+            contact_department: None,
         }
     }
 
