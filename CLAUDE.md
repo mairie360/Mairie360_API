@@ -130,6 +130,10 @@ formation names the key as the content's `upload_key` (the API checks the object
 (`s3mock`) so that the collection uploads and reads a real file. Its `AdminMiddleware` reads the state of the application, so
 `tests/routing_test.rs` gives one. A k6 module may export `readBudgets` / `writeBudgets` for the operations that need a
 budget of their own.
+Written reviews (MAIR-1433): `GET` / `POST /api/v1/formations/{formation_id}/reviews/` read and publish the
+optional `course_ratings.comment` next to the rating (same rules as the rating: enrolled `403`, completed
+`409`; reading needs the enrolment); the review's id is its author's account id, and the author name is read from
+`users`.
 
 **Core** (`crates/core`): users, the sessions of a signed-in agent, roles, groups, resource access
 and their administration (the sign-in routes live in the authentication API, see above). The
@@ -330,7 +334,9 @@ identical in every API collection (copy them from here or from a sibling, never 
   never answered, and when an entry of the collection variable `openapi_coverage_exceptions` (`"METHOD /path STATUS":
   "reason"`, `2xx` for the success) is no longer needed.
 
-So a new endpoint fails the integration stack until the collection tests it. `endpoints::config` registers a
+So a new endpoint fails the integration stack until the collection tests it.
+
+**Pull request smoke (MAIR-1440).** `SMOKE=1 ./integration_test.sh` plays only the folders of `SMOKE_FOLDERS` (`Service`, the missing-JWT check, `Auth`, `Project`): newman gets them as `--folder` through `NEWMAN_FOLDER_ARGS` in `docker-compose-integration.yml`, and the WebSocket journey and the closing `OpenAPI coverage` request (which fails unless the whole collection ran) are left out. CICD's `pr_smoke` input (`Integration smoke` job of `APIs_cicd.yml`, from CICD v6.3.0) runs it on pull requests with an empty `IMAGE_REF`, so the script builds the PR's image. A smoke folder must set no variable another folder reads: `tests/mair_1440_pr_smoke.rs` checks it. Adding a folder to the subset means adding its name to `SMOKE_FOLDERS`. `endpoints::config` registers a
 `PathConfig`: a path id that does not parse answers `400 text/plain` `Invalid path: ids are integers.` (actix answers
 `404`), and `endpoints::headers::default_headers()` gives `text/plain; charset=utf-8` to the plain-text answers that
 set no content type.

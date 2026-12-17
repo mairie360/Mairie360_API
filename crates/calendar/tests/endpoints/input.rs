@@ -103,6 +103,14 @@ fn invalid_bodies() -> Vec<(Value, &'static str)> {
             "recurrence.days_of_week",
         ),
         (
+            recurrence(json!({ "frequency": "monthly", "interval": 1, "days_of_week": [1] })),
+            "recurrence.days_of_week",
+        ),
+        (
+            recurrence(json!({ "frequency": "daily", "interval": 1, "days_of_week": [0] })),
+            "recurrence.days_of_week",
+        ),
+        (
             recurrence(json!({ "frequency": "yearly", "interval": 1 })),
             "recurrence.frequency",
         ),
