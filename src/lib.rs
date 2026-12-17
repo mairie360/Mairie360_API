@@ -8,6 +8,7 @@
 )]
 
 pub mod database;
+pub mod documents;
 pub mod endpoints;
 pub mod modules;
 pub mod rate_limit;

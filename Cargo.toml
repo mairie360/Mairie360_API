@@ -1,7 +1,7 @@
 # One workspace for the whole API: this root package is the server (binary `mairie360_api`, the
 # merged OpenAPI document and the probes); each business module is a library crate under `crates/`.
 [workspace]
-members = [".", "crates/calendar", "crates/core", "crates/elearning", "crates/message", "crates/project", "crates/storage"]
+members = [".", "crates/calendar", "crates/core", "crates/documents", "crates/elearning", "crates/message", "crates/project", "crates/storage"]
 resolver = "2"
 
 [package]
@@ -15,6 +15,7 @@ actix-web = "4"
 governor = "0.10"
 calendar_api = { path = "crates/calendar" }
 core_api = { path = "crates/core" }
+documents = { path = "crates/documents" }
 elearning_api = { path = "crates/elearning" }
 mairie360_api_lib = { version = "7.3.2", features = ["otel", "tracing-actix"] }
 message_api = { path = "crates/message" }
@@ -35,6 +36,9 @@ log = "0.4"
 mairie360_api_lib = { version = "7.3.2", features = ["test-utils"] }
 jsonwebtoken = "12"
 url = "2.5"
+# Publishes a bundle of document templates to a fake bucket (`tests/mair_1275_templates_bucket.rs`),
+# with the client the engine reads it with.
+rust-s3 = { version = "0.39.0", default-features = false, features = ["tokio-rustls-tls"] }
 # Parses the connection URL the way the pool does (`tests/pg_url_test.rs`).
 sqlx = { version = "0.9", default-features = false, features = ["postgres"] }
 # Feeds the in-memory span exporter of `tests/telemetry_test.rs`.

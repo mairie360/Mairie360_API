@@ -3,6 +3,10 @@ use actix_web::{get, web, HttpResponse, Responder, ResponseError};
 use mairie360_api_lib::security::AuthenticatedUser;
 use mairie360_api_lib::state::AppState;
 
+use std::sync::Arc;
+
+use documents::DocumentEngine;
+
 use crate::certificate::{render, Attestation};
 use crate::database::formations::get_certificate::view::{CertificateRow, GetCertificateQueryView};
 use crate::endpoints::v1::formations::formation_id::FormationIdParams;
@@ -66,6 +70,7 @@ fn attestation(row: &CertificateRow) -> Option<Attestation> {
 
 async fn trigger_get_certificate(
     state: web::Data<AppState>,
+    engine: Arc<DocumentEngine>,
     user_id: u64,
     formation_id: u64,
 ) -> Result<Vec<u8>, GetCertificateError> {
@@ -90,14 +95,16 @@ async fn trigger_get_certificate(
         return Err(GetCertificateError::NotCompleted);
     }
     let attestation = attestation(&row).ok_or(GetCertificateError::NotCompleted)?;
-    // Font subsetting and layout are CPU work: they run on the blocking pool, never on an async
-    // worker.
-    web::block(move || render(&[attestation]))
+    // Layout and PDF writing are CPU work: they run on the blocking pool, never on an async
+    // worker, which keeps serving the other requests meanwhile. The engine logs why a render
+    // failed, without the data.
+    web::block(move || render(&engine, &[attestation]))
         .await
         .map_err(log_error(
             "trigger_get_certificate",
             GetCertificateError::RenderError,
-        ))
+        ))?
+        .map_err(|_| GetCertificateError::RenderError)
 }
 
 #[utoipa::path(
@@ -173,13 +180,20 @@ async fn trigger_get_certificate(
 #[get("/certificate/")]
 pub async fn get_certificate(
     state: web::Data<AppState>,
+    documents: Option<web::Data<DocumentEngine>>,
     auth_user: AuthenticatedUser,
     params: web::Path<FormationIdParams>,
 ) -> Result<impl Responder, GetCertificateError> {
     let formation_id = params.formation_id();
-    let pdf = trigger_get_certificate(state, auth_user.id, formation_id).await?;
+    let pdf = trigger_get_certificate(state, engine(documents), auth_user.id, formation_id).await?;
     Ok(pdf_attachment(
         pdf,
         &format!("attestation-{formation_id}.pdf"),
     ))
+}
+
+/// The engine of the server, or the templates of the binary when the module is mounted without it
+/// (module tests).
+fn engine(documents: Option<web::Data<DocumentEngine>>) -> Arc<DocumentEngine> {
+    documents.map_or_else(DocumentEngine::shared_embedded, |data| data.into_inner())
 }

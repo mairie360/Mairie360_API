@@ -54,8 +54,17 @@ async fn main() -> std::io::Result<()> {
         return Err(std::io::Error::other("Postgres unreachable at startup"));
     }
     let data = web::Data::new(state);
+    // PDF documents (MAIR-1275): the templates of the binary are checked and serve at once; those
+    // of the templates bucket are read now (bounded) and refreshed in the background, never on a
+    // request.
+    let documents = mairie360_api::documents::start_engine()
+        .await
+        .map_err(|error| {
+            tracing::error!("Document templates: {error}");
+            std::io::Error::other(error)
+        })?;
     // Every module runs on the state of the server: one Postgres role, one pool.
-    let modules = ModuleStates::from_state(&data, &redis_url);
+    let modules = ModuleStates::from_state(&data, &redis_url, documents);
     let modules_data = web::Data::new(modules.clone());
     // The Core module only adds its own configuration to the application: it refuses to start
     // without the URL and the service secret of the authentication API, which checks the

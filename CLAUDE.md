@@ -228,6 +228,38 @@ Responsable was user 3). The k6 handlers live in `k6/<module>.js` and are compos
 `load-test.js`; the GDPR marker, journey and erase steps of a module are appended to the shared
 `gdpr-*.yaml` files.
 
+## PDF documents (epic MAIR-1263)
+
+The PDF documents (today the training attestation of `crates/elearning`, `certificate/mod.rs`)
+are rendered by `crates/documents` from Typst templates (Typst `=0.15.1`, pinned: the templates
+and `document-check` depend on it). The templates live in `mairie360/Templates` (docs there:
+`docs/en/templates.md`, `docs/fr/modeles.md`), are published as one archive
+`templates/bundle.tar.gz` to the bucket of each environment, and the API reads it:
+
+- `documents::DocumentEngine` loads the bundle at startup (`STARTUP_LOAD_TIMEOUT`, 15 s), keeps
+  it in memory and refreshes it every `DOCUMENT_TEMPLATES_REFRESH_SECS` (300, at least 10), only
+  when the ETag changed. Never a bucket read per request. Each template of a new bundle is checked
+  (example against schema, compilation of the example and of the API's sample data, the
+  `Contract` of the module); a refused template keeps the previous one, a failed refresh keeps
+  everything.
+- Fallback: `crates/documents/embedded/` is a copy of the templates built into the binary; the
+  API starts with it and serves it while the bucket has no valid version (no `503`). Keep it in
+  step with `mairie360/Templates` when a template change matters before a publication.
+- Data are checked against `schema.json` before every render; a mismatch is a `500` logged with
+  the JSON pointers only, never the values (MAIR-290). Values are text in the template, never
+  Typst code; a template reads only its bundle (no package, no `today()`).
+- Settings: `DOCUMENT_TEMPLATES_BUCKET` (unset: embedded copy only), `_ACCESS_KEY` / `_SECRET_KEY`
+  (read-only key, required with a bucket: the API refuses to start without them),
+  `_ENDPOINT` / `_REGION` (default `S3_ENDPOINT` / `S3_REGION`), `_OBJECT`, `_REFRESH_SECS`.
+  Deploiment sets them (`global.templatesBucket`); the integration stack seeds the bundle into
+  `s3mock` (`templates-seed`, built by `integration_test.sh`) and newman checks that the
+  attestation comes from it (PDF creator `Mairie 360 - template attestation <version>`).
+- A new document: a `documents::Contract` (name + sample data) in its module, listed in
+  `src/documents.rs::contracts()`, its embedded copy, and the template in `mairie360/Templates`.
+- `src/bin/document-check.rs` (`/app/document-check` in the image) runs the same checks on a
+  folder or an archive and writes previews; the CI of `mairie360/Templates` and its
+  `scripts/preview.sh` use it, so a template is checked with the API's Typst and contracts.
+
 ## Commands
 
 Same aliases as the siblings (`.cargo/config.toml`): `cargo lint_check`, `cargo lint_fix`,

@@ -1,0 +1,20 @@
+{
+  "attestations": [
+    {
+      "first_name": "Hélène",
+      "last_name": "Dupré",
+      "course_title": "Accueil du public (niveau 1)",
+      "category": "Relation usager",
+      "completed_on": "09/03/2026",
+      "duration": "1 h 30 min"
+    },
+    {
+      "first_name": "Łukasz",
+      "last_name": "Kowalski",
+      "course_title": "Bezpieczeństwo w pracy : prévention des risques professionnels dans les services techniques de la commune",
+      "category": null,
+      "completed_on": "17/11/2026",
+      "duration": "45 min"
+    }
+  ]
+}

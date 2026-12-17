@@ -39,6 +39,16 @@ JWT_EXPIRED="$(sign_jwt 1 admin -3600)" || exit 1
 JWT_GHOST="$(sign_jwt 2147483647 user 3600)" || exit 1
 export JWT_ADMIN JWT_AGENT JWT_THIRD JWT_RESPONSABLE JWT_FORGED JWT_EXPIRED JWT_GHOST
 
+# MAIR-1275: the bundle of document templates the stack publishes to its fake bucket, built like
+# the CI of mairie360/Templates builds it, from the templates the API embeds, versioned
+# `integration` so the collection can tell it from the embedded copy.
+BUNDLE_DIR="$(dirname "$0")/.templates-bundle"
+EMBEDDED="$(dirname "$0")/crates/documents/embedded"
+rm -rf "$BUNDLE_DIR" && mkdir -p "$BUNDLE_DIR/content" || exit 1
+cp -R "$EMBEDDED/templates" "$EMBEDDED/fonts" "$BUNDLE_DIR/content/" || exit 1
+printf '{"format": 1, "version": "integration", "commit": null}\n' > "$BUNDLE_DIR/content/manifest.json"
+tar -czf "$BUNDLE_DIR/bundle.tar.gz" -C "$BUNDLE_DIR/content" manifest.json templates fonts || exit 1
+
 echo "==> [1/4] Starting the stack and the newman collection..."
 # Fresh database on every run (MAIR-474): a volume left by a previous run would hand the
 # stack its rows (rows the scan deleted, the previous volume seed) instead of the seed under test.
@@ -62,6 +72,7 @@ docker compose -f "$COMPOSE_FILE" logs "$SERVICE_NAME"
 
 echo "==> [4/4] Cleaning up the containers..."
 docker compose -f "$COMPOSE_FILE" --profile journey down -v --remove-orphans
+rm -rf "$BUNDLE_DIR"
 
 echo "----------------------------------------"
 echo "Final exit code: $EXIT_CODE"

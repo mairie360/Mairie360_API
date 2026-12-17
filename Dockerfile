@@ -21,6 +21,7 @@ WORKDIR /usr/src/app
 COPY Cargo.toml Cargo.lock ./
 COPY crates/calendar/Cargo.toml crates/calendar/Cargo.toml
 COPY crates/core/Cargo.toml crates/core/Cargo.toml
+COPY crates/documents/Cargo.toml crates/documents/Cargo.toml
 COPY crates/elearning/Cargo.toml crates/elearning/Cargo.toml
 COPY crates/message/Cargo.toml crates/message/Cargo.toml
 COPY crates/project/Cargo.toml crates/project/Cargo.toml
@@ -44,6 +45,10 @@ FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872
 WORKDIR /app
 
 COPY --from=builder /usr/src/app/target/release/mairie360_api /app/mairie360-api
+# The checker of the document templates (MAIR-1273): the CI of mairie360/Templates runs it from
+# this image, so a bundle is checked with the Typst version and data contracts of the API that
+# will read it. Not started by the image.
+COPY --from=builder /usr/src/app/target/release/document-check /app/document-check
 
 USER 65532:65532
 

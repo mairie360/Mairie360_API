@@ -20,6 +20,7 @@ WORKDIR /usr/src/mairie360
 COPY --chown=dev:dev Cargo.toml Cargo.lock ./
 COPY --chown=dev:dev crates/calendar/Cargo.toml crates/calendar/Cargo.toml
 COPY --chown=dev:dev crates/core/Cargo.toml crates/core/Cargo.toml
+COPY --chown=dev:dev crates/documents/Cargo.toml crates/documents/Cargo.toml
 COPY --chown=dev:dev crates/elearning/Cargo.toml crates/elearning/Cargo.toml
 COPY --chown=dev:dev crates/message/Cargo.toml crates/message/Cargo.toml
 COPY --chown=dev:dev crates/project/Cargo.toml crates/project/Cargo.toml
