@@ -45,10 +45,9 @@ FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872
 WORKDIR /app
 
 COPY --from=builder /usr/src/app/target/release/mairie360_api /app/mairie360-api
-# The checker of the document templates (MAIR-1273): the CI of mairie360/Templates runs it from
-# this image, so a bundle is checked with the Typst version and data contracts of the API that
-# will read it. Not started by the image.
-COPY --from=builder /usr/src/app/target/release/document-check /app/document-check
+# `/app/mairie360-api document-check <bundle>` checks document templates (MAIR-1273): the CI of
+# mairie360/Templates runs it from this image, with the Typst version and data contracts of the
+# API that will read them.
 
 USER 65532:65532
 

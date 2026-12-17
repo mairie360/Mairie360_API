@@ -1,10 +1,10 @@
-//! `document-check`: checks a bundle of document templates exactly as this API checks it before
-//! serving it (MAIR-1273). Shipped in the image next to the API (`/app/document-check`), so the
-//! CI of `mairie360/Templates` checks with the very Typst version and data contracts of the API
-//! of each environment:
+//! `mairie360-api document-check`: checks a bundle of document templates exactly as this API
+//! checks it before serving it (MAIR-1273). A subcommand of the API binary, not a second binary:
+//! Typst is linked once in the image. The CI of `mairie360/Templates` runs it from the image of
+//! each environment, so it checks with the very Typst version and data contracts of that API:
 //!
 //! ```text
-//! document-check <bundle directory | bundle.tar.gz> [--out <directory>]
+//! mairie360-api document-check <bundle directory | bundle.tar.gz> [--out <directory>]
 //! ```
 //!
 //! For every template: `example.json` follows `schema.json`, the data this API sends for the
@@ -13,18 +13,17 @@
 //! Exits 0 when the bundle is clean, 1 when it is not, 2 on a usage or reading error.
 
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
 use documents::{Bundle, DocumentEngine};
 
-fn usage() -> ExitCode {
-    eprintln!("usage: document-check <bundle directory | bundle.tar.gz> [--out <directory>]");
-    ExitCode::from(2)
+fn usage() -> u8 {
+    eprintln!("usage: mairie360-api document-check <bundle directory | bundle.tar.gz> [--out <directory>]");
+    2
 }
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let (input, out) = match args.as_slice() {
+/// Runs the check on `args` (what follows `document-check`); the exit code of the process.
+pub fn run(args: &[String]) -> u8 {
+    let (input, out) = match args {
         [input] => (PathBuf::from(input), None),
         [input, flag, out] if flag == "--out" => (PathBuf::from(input), Some(PathBuf::from(out))),
         _ => return usage(),
@@ -33,7 +32,7 @@ fn main() -> ExitCode {
         Ok(bundle) => bundle,
         Err(error) => {
             eprintln!("{}: {error}", input.display());
-            return ExitCode::from(2);
+            return 2;
         }
     };
     println!(
@@ -42,7 +41,7 @@ fn main() -> ExitCode {
         bundle.commit().unwrap_or("-"),
         documents::TYPST_VERSION
     );
-    let contracts = mairie360_api::documents::contracts();
+    let contracts = crate::documents::contracts();
     let engine = DocumentEngine::embedded(&contracts);
     let report = engine.apply(&bundle);
     for document in &report.loaded {
@@ -59,13 +58,13 @@ fn main() -> ExitCode {
     if let Some(out) = out {
         if let Err(error) = write_previews(&engine, &report.loaded, &contracts, &out) {
             eprintln!("{}: {error}", out.display());
-            return ExitCode::from(2);
+            return 2;
         }
     }
     if report.is_clean() {
-        ExitCode::SUCCESS
+        0
     } else {
-        ExitCode::from(1)
+        1
     }
 }
 

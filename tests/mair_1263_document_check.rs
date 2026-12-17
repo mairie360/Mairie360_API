@@ -1,4 +1,4 @@
-//! MAIR-1263: `document-check`, shipped in the API image, checks a bundle of document templates
+//! MAIR-1263: `mairie360-api document-check`, a subcommand of the API binary, checks a bundle of document templates
 //! like the API before serving it: the CI of mairie360/Templates refuses a broken template, one
 //! whose example leaves its schema, one that refuses the data of the API, and a bundle without a
 //! document the API renders.
@@ -16,7 +16,8 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn check(args: &[&Path]) -> (i32, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_document-check"))
+    let output = Command::new(env!("CARGO_BIN_EXE_mairie360_api"))
+        .arg("document-check")
         .args(args)
         .output()
         .unwrap();

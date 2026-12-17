@@ -34,5 +34,15 @@ ignore = [
     # backends are the only ones in the binary. Drop it once the lib moves to a jsonwebtoken built
     # on curve25519-dalek >= 5.1.0, and never build this crate with nightly meanwhile.
     # Triaged 2026-11-30. Review by 2027-02-28.
-    "RUSTSEC-2026-0620"
+    "RUSTSEC-2026-0620",
+    # quick-xml 0.38.4 (quadratic duplicate-attribute check; unbounded namespace declarations in
+    # `NsReader`), fixed in quick-xml >= 0.41.0. Pulled only by Typst (crates/documents, MAIR-1263):
+    # typst-library 0.15 -> hayagriva 0.10 -> citationberg 0.7, which pins quick-xml 0.38 and parses
+    # XML only for a CSL style, i.e. when a template calls `bibliography`. No request reaches it:
+    # documents receive their data as JSON, and templates come from the reviewed mairie360/Templates
+    # repository (or the copy built into the binary), checked by its CI before publication. Specific
+    # to this API (the only Rust repo with Typst). Drop it once Typst moves to quick-xml >= 0.41.
+    # Triaged 2026-12-17. Review by 2027-03-17.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195"
 ]

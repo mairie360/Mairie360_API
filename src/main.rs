@@ -33,8 +33,19 @@ const STARTUP_DB_RETRY_DELAY: std::time::Duration = std::time::Duration::from_se
 
 //                                        -- MAIN FUNCTION --
 
-#[actix_web::main]
-async fn main() -> std::io::Result<()> {
+fn main() -> std::io::Result<()> {
+    // `mairie360-api document-check …` (MAIR-1273): the checker of the document templates, run by
+    // the CI of mairie360/Templates from this image. Same binary, so Typst is shipped once.
+    // Only picks the subcommand; nothing is authorised from the command line.
+    // nosemgrep: rust.lang.security.args.args -- argv[0] is skipped, the arguments name a mode
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("document-check") {
+        std::process::exit(i32::from(mairie360_api::document_check::run(&args[1..])));
+    }
+    actix_web::rt::System::new().block_on(serve())
+}
+
+async fn serve() -> std::io::Result<()> {
     // Logs on stdout in the format shared by every API (`RUST_LOG`, default `info`;
     // `LOG_FORMAT=json` for JSON lines), plus the trace export when `OTEL_EXPORTER_OTLP_ENDPOINT`
     // is set (MAIR-503); flushed on drop. The name is the default `OTEL_SERVICE_NAME`.

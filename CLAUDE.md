@@ -256,9 +256,10 @@ and `document-check` depend on it). The templates live in `mairie360/Templates` 
   attestation comes from it (PDF creator `Mairie 360 - template attestation <version>`).
 - A new document: a `documents::Contract` (name + sample data) in its module, listed in
   `src/documents.rs::contracts()`, its embedded copy, and the template in `mairie360/Templates`.
-- `src/bin/document-check.rs` (`/app/document-check` in the image) runs the same checks on a
-  folder or an archive and writes previews; the CI of `mairie360/Templates` and its
-  `scripts/preview.sh` use it, so a template is checked with the API's Typst and contracts.
+- `mairie360-api document-check <dir|archive> [--out dir]` (`src/document_check.rs`, a
+  subcommand of the API binary so that Typst ships once) runs the same checks on a folder or an
+  archive and writes previews; the CI of `mairie360/Templates` and its `scripts/preview.sh` run it
+  from the image, so a template is checked with the API's Typst and contracts.
 
 ## Commands
 
