@@ -39,6 +39,12 @@ const DEVICE = 'k6 load test';
 // p(95) latency budget of each family of operations, in ms (reference machine).
 const WRITE_BUDGET_MS = 500;
 const EXPORT_BUDGET_MS = 1000;
+// The two routes that issue the backup codes hash ten codes with argon2id (19 MiB, t = 2) each,
+// about 350 ms of CPU per call, at most four hashes at once per pod (mairie360_api_lib). That
+// work is deliberate: the codes are short (8 characters out of 31), the memory-hard hash is what
+// protects them if the table leaks. Under this load they queue behind each other on the four CPUs
+// of the stack, so their p(95) sits around the write budget: they get the budget of an export.
+const BACKUP_CODES_BUDGET_MS = 1000;
 // GDPR export iterations per minute (both operations each iteration): rare in real life, kept steady here.
 const EXPORT_RATE_PER_MINUTE = 6;
 
@@ -743,6 +749,13 @@ const policyHandlers = {
  * Coverage sets of their own: operations kept out of the reads and writes of /load-test.js, which
  * runs each set in the scenario of the same name below.
  */
+/** Writes with a budget of their own, merged into the thresholds of /load-test.js. */
+// (Built from a list: a line `'METHOD /path': …` reads as a handler to tests/k6_coverage_test.rs.)
+export const writeBudgets = Object.fromEntries(
+  ['POST /api/v1/user/me/2fa/backup-codes/', 'POST /api/v1/user/me/2fa/confirm/']
+    .map((op) => [op, BACKUP_CODES_BUDGET_MS]),
+);
+
 export const coverageSets = [
   { name: 'exports', handlers: exportHandlers, matches: isExport, budgetMs: EXPORT_BUDGET_MS },
   { name: 'policy', handlers: policyHandlers, matches: isPolicy, budgetMs: WRITE_BUDGET_MS },

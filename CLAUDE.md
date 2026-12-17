@@ -128,7 +128,7 @@ type and size signed, key `formations/<type>/<uuid>/<name>`), the browser sends 
 formation names the key as the content's `upload_key` (the API checks the object exists with a
 `HEAD`). The stacks use throwaway credentials; the integration stack points the API at a fake S3
 (`s3mock`) so that the collection uploads and reads a real file. Its `AdminMiddleware` reads the state of the application, so
-`tests/routing_test.rs` gives one. A k6 module may export `readBudgets` for the reads that need a
+`tests/routing_test.rs` gives one. A k6 module may export `readBudgets` / `writeBudgets` for the operations that need a
 budget of their own.
 
 **Core** (`crates/core`): users, the sessions of a signed-in agent, roles, groups, resource access

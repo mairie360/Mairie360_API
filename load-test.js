@@ -12,6 +12,9 @@
 // only composes them: the probes and the global search (`GET /api/v1/search`), two coverage sets (reads, writes), the scenarios and the
 // thresholds. A module with realtime routes also exports `realtimePaths` and `streamHandlers`: their
 // GET answers without the upgrade, so they get a coverage set and a slow scenario of their own.
+// A module may give some operations a `p(95)` budget of their own (`readBudgets`, `writeBudgets`:
+// `"METHOD /path"` -> ms, with the reason next to it); a budget naming no operation of the run
+// aborts it at init.
 //
 // One module at a time: `K6_MODULE` (`server`, `core`, `project`, `calendar`, `message`,
 // `elearning`) keeps the handlers, fixtures and scenarios of that module only, and the coverage is
@@ -181,8 +184,17 @@ for (const set of SETS) {
 const anyCoverage = reads || writes || stream || Object.values(ownSets).find((coverage) => coverage);
 if (!anyCoverage) throw new Error('No operation to run: check K6_MODULE');
 
-/** Operations a module gives a budget of their own (its `readBudgets`), in ms. */
-const OWN_BUDGETS_MS = moduleOptions('readBudgets');
+/** Operations a module gives a budget of their own (its `readBudgets` and `writeBudgets`), in ms. */
+const OWN_BUDGETS_MS = Object.assign({}, moduleOptions('readBudgets'), moduleOptions('writeBudgets'));
+{
+  const operations = new Set(
+    [reads, stream, writes, ...Object.values(ownSets)]
+      .filter((coverage) => coverage)
+      .flatMap((coverage) => coverage.operations.map((operation) => operation.op)),
+  );
+  const unknown = Object.keys(OWN_BUDGETS_MS).filter((op) => !operations.has(op));
+  if (unknown.length > 0) throw new Error(`Budgets of no operation of the run: ${unknown.join(', ')}`);
+}
 
 /** One `p(95)` threshold per operation (`op` tag) of `coverage`. */
 function latencyThresholds(coverage, budgetMs) {
