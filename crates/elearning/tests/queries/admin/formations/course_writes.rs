@@ -13,11 +13,13 @@ use elearning_api::database::admin::formations::delete_course::view::DeleteCours
 use elearning_api::database::admin::formations::delete_course_content::view::{
     CourseContent, DeleteCourseContentQueryView,
 };
-use elearning_api::database::admin::formations::save_file::view::{FileFields, SaveFileQueryView};
+use elearning_api::database::admin::formations::save_file::view::{FileFields, SaveFilesQueryView};
 use elearning_api::database::admin::formations::save_module::view::{
-    ModuleFields, SaveModuleQueryView,
+    ModuleFields, SaveModulesQueryView,
 };
 use elearning_api::database::admin::formations::update_course::view::UpdateCourseQueryView;
+use mairie360_api_lib::database::db_interface::{ApiRequestDto, QueryParam};
+use mairie360_api_lib::smart_db::SmartDatabase;
 
 fn fields(name: &str) -> CourseFields {
     CourseFields {
@@ -85,61 +87,151 @@ async fn test_create_and_update_course_write_every_field() {
     assert!(!again);
 }
 
+fn module_fields(name: &str, sort_order: i32) -> ModuleFields {
+    ModuleFields {
+        name: name.to_string(),
+        description: Some("Description".to_string()),
+        sort_order,
+    }
+}
+
 #[tokio::test]
-async fn test_save_module_and_file_insert_then_update() {
+async fn test_save_modules_and_files_insert_then_update() {
     let db = get_smart_db().await;
     let fx = fixture_db().await;
     let course = create_course(&fx, "Contenu", "Contenu").await;
-    let module_fields = ModuleFields {
-        name: "Module".to_string(),
-        description: Some("Description".to_string()),
-        sort_order: 1,
-    };
-    let module: i32 = db
-        .fetch_scalar(&SaveModuleQueryView::new(
+
+    let modules: Vec<i32> = db
+        .fetch_one(&SaveModulesQueryView::new(
             course as u64,
-            None,
-            &module_fields,
+            &[(None, module_fields("Module", 1))],
         ))
         .await
         .expect("insert module");
-    let same: i32 = db
-        .fetch_scalar(&SaveModuleQueryView::new(
+    assert_eq!(modules.len(), 1);
+    let module = modules[0];
+    let same: Vec<i32> = db
+        .fetch_one(&SaveModulesQueryView::new(
             course as u64,
-            Some(module as u64),
-            &ModuleFields {
-                sort_order: 3,
-                ..module_fields
-            },
+            &[(Some(module as u64), module_fields("Module", 3))],
         ))
         .await
         .expect("update module");
-    assert_eq!(same, module);
+    assert_eq!(same, modules);
 
-    let file: i32 = db
-        .fetch_scalar(&SaveFileQueryView::new(
-            module as u64,
-            None,
-            &link("Lien", 1),
-        ))
-        .await
-        .expect("insert file");
+    db.execute(SaveFilesQueryView::new(&[(
+        module as u64,
+        None,
+        link("Lien", 1),
+    )]))
+    .await
+    .expect("insert file");
+    assert_eq!(count_rows(&fx, "course_attachments", course).await, 1);
+    let file = first_attachment(&fx, module).await;
     let quiz = FileFields {
         file_type: "quiz".to_string(),
         url: None,
         ..link("Quiz", 2)
     };
-    let same: i32 = db
-        .fetch_scalar(&SaveFileQueryView::new(
-            module as u64,
-            Some(file as u64),
-            &quiz,
-        ))
-        .await
-        .expect("update file");
-    assert_eq!(same, file);
+    db.execute(SaveFilesQueryView::new(&[(
+        module as u64,
+        Some(file as u64),
+        quiz,
+    )]))
+    .await
+    .expect("update file");
     assert_eq!(count_rows(&fx, "course_attachments", course).await, 1);
     assert_eq!(count_rows(&fx, "course_modules", course).await, 1);
+}
+
+/// MAIR-1432: a mix of kept and new modules comes back in the order of the batch, and a full
+/// course (100 modules of 100 files) is written by two statements.
+#[tokio::test]
+async fn test_save_modules_keeps_the_order_of_the_batch_for_a_full_course() {
+    let db = get_smart_db().await;
+    let fx = fixture_db().await;
+    let course = create_course(&fx, "Complète", "Complète").await;
+    let kept = create_module(&fx, course, "Gardé", "Contenu", 9).await;
+
+    // new, kept, new, then 97 new ones
+    let mut batch = vec![
+        (None, module_fields("M1", 1)),
+        (Some(kept as u64), module_fields("M2", 2)),
+        (None, module_fields("M3", 3)),
+    ];
+    for i in 4..=100 {
+        batch.push((None, module_fields(&format!("M{i}"), i)));
+    }
+    let ids: Vec<i32> = db
+        .fetch_one(&SaveModulesQueryView::new(course as u64, &batch))
+        .await
+        .expect("save modules");
+    assert_eq!(ids.len(), 100);
+    assert_eq!(ids[1], kept);
+    let titles = module_titles(&fx, &ids).await;
+    let expected: Vec<String> = (1..=100).map(|i| format!("M{i}")).collect();
+    assert_eq!(titles, expected);
+
+    let files: Vec<_> = ids
+        .iter()
+        .flat_map(|module| {
+            (1..=100).map(move |f| (*module as u64, None, link(&format!("F{f}"), f)))
+        })
+        .collect();
+    db.execute(SaveFilesQueryView::new(&files))
+        .await
+        .expect("save files");
+    assert_eq!(count_rows(&fx, "course_attachments", course).await, 10_000);
+}
+
+#[derive(serde::Deserialize)]
+struct FirstAttachment {
+    params: Vec<QueryParam>,
+}
+
+impl ApiRequestDto for FirstAttachment {
+    fn query_sql(&self) -> &'static str {
+        "SELECT id FROM course_attachments WHERE module_id = $1"
+    }
+
+    fn query_params(&self) -> &[QueryParam] {
+        &self.params
+    }
+}
+
+async fn first_attachment(fx: &SmartDatabase, module: i32) -> i32 {
+    fx.fetch_scalar(&FirstAttachment {
+        params: vec![QueryParam::I32(module)],
+    })
+    .await
+    .expect("attachment")
+}
+
+#[derive(serde::Deserialize)]
+struct ModuleTitles {
+    params: Vec<QueryParam>,
+}
+
+impl ApiRequestDto for ModuleTitles {
+    fn query_sql(&self) -> &'static str {
+        // `$1` holds the ids as a JSON array; the titles come back in that order.
+        "SELECT to_jsonb(array_agg(m.title ORDER BY i.ord)) \
+         FROM jsonb_array_elements_text($1::jsonb) WITH ORDINALITY AS i(id, ord) \
+         JOIN course_modules m ON m.id = i.id::int"
+    }
+
+    fn query_params(&self) -> &[QueryParam] {
+        &self.params
+    }
+}
+
+/// The titles of the modules, in the order of `ids`.
+async fn module_titles(fx: &SmartDatabase, ids: &[i32]) -> Vec<String> {
+    fx.fetch_one(&ModuleTitles {
+        params: vec![QueryParam::Text(serde_json::to_string(ids).unwrap())],
+    })
+    .await
+    .expect("titles")
 }
 
 #[tokio::test]
