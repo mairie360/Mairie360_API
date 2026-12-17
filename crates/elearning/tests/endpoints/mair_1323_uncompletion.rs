@@ -103,7 +103,9 @@ async fn mair_1323_unticking_keeps_the_access_checks_and_refuses_a_bad_body() {
     let first = format!("/api/v1/formations/{}/{}/", course.id, course.first);
     let untick = Some(json!({ "completed": false }));
 
-    let req = TestRequest::patch().uri(&first).set_json(json!({ "completed": false }));
+    let req = TestRequest::patch()
+        .uri(&first)
+        .set_json(json!({ "completed": false }));
     assert_eq!(status_of!(app, req), StatusCode::UNAUTHORIZED);
     // Not enrolled: 403, and the agent's progress is untouched.
     let req = patch(&first, stranger, untick.clone());
@@ -116,7 +118,11 @@ async fn mair_1323_unticking_keeps_the_access_checks_and_refuses_a_bad_body() {
     );
     assert_eq!(status_of!(app, req), StatusCode::NOT_FOUND);
     // A body that is not `{ "completed": bool }`: 400, nothing written.
-    for body in [json!({ "completed": "no" }), json!({ "done": false }), json!([])] {
+    for body in [
+        json!({ "completed": "no" }),
+        json!({ "done": false }),
+        json!([]),
+    ] {
         let req = patch(&first, agent, Some(body));
         assert_eq!(status_of!(app, req), StatusCode::BAD_REQUEST);
     }

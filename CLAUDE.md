@@ -297,7 +297,9 @@ identical in every API collection (copy them from here or from a sibling, never 
   never answered, and when an entry of the collection variable `openapi_coverage_exceptions` (`"METHOD /path STATUS":
   "reason"`, `2xx` for the success) is no longer needed.
 
-So a new endpoint fails the integration stack until the collection tests it. `endpoints::config` registers a
+So a new endpoint fails the integration stack until the collection tests it.
+
+**Pull request smoke (MAIR-1440).** `SMOKE=1 ./integration_test.sh` plays only the folders of `SMOKE_FOLDERS` (`Service`, the missing-JWT check, `Auth`, `Project`): newman gets them as `--folder` through `NEWMAN_FOLDER_ARGS` in `docker-compose-integration.yml`, and the WebSocket journey and the closing `OpenAPI coverage` request (which fails unless the whole collection ran) are left out. CICD's `pr_smoke` input (`Integration smoke` job of `APIs_cicd.yml`, from CICD v6.3.0) runs it on pull requests with an empty `IMAGE_REF`, so the script builds the PR's image. A smoke folder must set no variable another folder reads: `tests/mair_1440_pr_smoke.rs` checks it. Adding a folder to the subset means adding its name to `SMOKE_FOLDERS`. `endpoints::config` registers a
 `PathConfig`: a path id that does not parse answers `400 text/plain` `Invalid path: ids are integers.` (actix answers
 `404`), and `endpoints::headers::default_headers()` gives `text/plain; charset=utf-8` to the plain-text answers that
 set no content type.
