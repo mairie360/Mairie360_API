@@ -249,6 +249,17 @@ SELECT setval(pg_get_serial_sequence('courses', 'id'), GREATEST((SELECT MAX(id) 
 SELECT setval(pg_get_serial_sequence('course_modules', 'id'), GREATEST((SELECT MAX(id) FROM course_modules), 1));
 SELECT setval(pg_get_serial_sequence('course_attachments', 'id'), GREATEST((SELECT MAX(id) FROM course_attachments), 1));
 
+-- MAIR-1478: group 1001 owns event 1001, so the newman journey checks that a referenced group is
+-- not deleted. No route of the API gives a group the ownership of an event.
+INSERT INTO groups (id, owner_id, name, description)
+VALUES (1001, 1, 'Comité des fêtes', 'Propriétaire d''un événement')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO events (id, name, start_date, end_date, category, created_by, owner_group_id)
+VALUES (1001, 'Forum des associations', '2031-09-06 08:00:00+00', '2031-09-06 16:00:00+00',
+        'meeting', 1, 1001)
+ON CONFLICT (id) DO NOTHING;
+
 -- Explicit ids do not advance the SERIAL sequence: move it past the fixtures so users created
 -- later (Core_API, other fixtures) do not collide with them.
 SELECT setval(pg_get_serial_sequence('users', 'id'), GREATEST((SELECT MAX(id) FROM users), 1));
