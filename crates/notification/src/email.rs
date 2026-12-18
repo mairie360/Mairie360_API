@@ -27,6 +27,9 @@ pub const MAX_ATTEMPTS: i32 = 5;
 /// its row for at least one minute (`email_attempts` minutes), longer than the 20 s a send can take
 /// ([`SEND_TIMEOUT`]), so no other instance can reclaim a row this one has yet to send.
 const BATCH: u32 = 1;
+
+/// E-mails of one kind (immediate, then digests) sent in one round before the next kind gets its turn.
+const PHASE_SENDS: usize = 200;
 /// Public URL of the single front, where the links of the e-mails lead.
 pub const APP_PUBLIC_URL: &str = "APP_PUBLIC_URL";
 /// Optional name of the town hall shown in the e-mails.
@@ -206,7 +209,13 @@ pub async fn send_due(
         // notifications go in a single e-mail) is claimed and sent, until nothing is due. The claim
         // is leased, so a row is not claimed twice in a round, and it is made right before the
         // send, so the lease cannot run out while other e-mails are being sent.
+        let mut phase_sends = 0;
         loop {
+            // Bounded per round, so a steady flow of immediate e-mails cannot keep the digests from ever being sent:
+            // what is left waits for the next round, which starts with the immediate ones again.
+            if phase_sends >= PHASE_SENDS {
+                break;
+            }
             let claim = if digest {
                 ClaimEmailsQueryView::digest(1, MAX_ATTEMPTS)
             } else {
@@ -253,6 +262,7 @@ pub async fn send_due(
                         Ok(()) => {
                             record(smart_db, &batch, EmailOutcome::Sent).await;
                             sent += 1;
+                            phase_sends += 1;
                         }
                         Err(e) => {
                             tracing::warn!(

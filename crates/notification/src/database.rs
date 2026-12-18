@@ -346,8 +346,10 @@ impl ApiRequestDto for ClaimEmailsQueryView {
     fn query_sql(&self) -> &'static str {
         "WITH exhausted AS ( \
            UPDATE notifications SET email_status = 'failed' \
-           WHERE email_status = 'pending' AND email_attempts >= $3 RETURNING id \
+           WHERE email_status = 'pending' AND email_attempts >= $3 \
+             AND email_last_attempt_at < now() - make_interval(mins => email_attempts) RETURNING id \
          ), digest_recipients AS ( \
+           SELECT r.recipient_id FROM ( \
            SELECT q.recipient_id FROM notifications q \
            JOIN user_notification_settings s ON s.user_id = q.recipient_id \
            WHERE $2 AND q.email_status = 'pending' AND q.email_attempts < $3 AND s.email_frequency IN ('hourly', 'daily') \
@@ -357,6 +359,7 @@ impl ApiRequestDto for ClaimEmailsQueryView {
               AND coalesce(max(q.email_last_attempt_at), '-infinity') \
                   < now() - make_interval(mins => max(q.email_attempts)) \
            ORDER BY q.recipient_id LIMIT $1 \
+           ) r WHERE pg_try_advisory_xact_lock(360, r.recipient_id) \
          ), due AS ( \
            SELECT q.id FROM notifications q \
            LEFT JOIN user_notification_settings s ON s.user_id = q.recipient_id \
