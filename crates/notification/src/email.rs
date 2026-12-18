@@ -200,66 +200,73 @@ pub async fn send_due(
 ) -> usize {
     let mut sent = 0;
     for digest in [false, true] {
-        let claim = if digest {
-            ClaimEmailsQueryView::digest(BATCH)
-        } else {
-            ClaimEmailsQueryView::immediate(BATCH)
-        };
-        let claimed: Vec<QueuedEmail> = match smart_db.fetch_all(&claim).await {
-            Ok(claimed) => claimed,
-            Err(e) => {
-                tracing::warn!("Notification e-mails: queue unreadable: {e}");
-                continue;
-            }
-        };
-        let mut by_recipient: BTreeMap<u64, Vec<QueuedEmail>> = BTreeMap::new();
-        for queued in claimed {
-            by_recipient
-                .entry(queued.recipient_id)
-                .or_default()
-                .push(queued);
-        }
-        for (recipient_id, items) in by_recipient {
-            let (wanted, dropped): (Vec<QueuedEmail>, Vec<QueuedEmail>) =
-                items.into_iter().partition(|queued| queued.email_on);
-            record(smart_db, &dropped, EmailOutcome::Dropped).await;
-            let batches: Vec<(Vec<QueuedEmail>, Option<NotificationEmail>)> = if digest {
-                let email = mailer.digest(&wanted);
-                vec![(wanted, email)]
+        // On the fly: nothing is capped. The immediate e-mails are claimed `BATCH` at a time and a
+        // digest one recipient at a time (all their pending notifications go in one e-mail), until
+        // nothing is due. Each claim is leased, so a row is never claimed twice in a round, and a
+        // row is only claimed shortly before it is sent.
+        loop {
+            let claim = if digest {
+                ClaimEmailsQueryView::digest(1)
             } else {
-                wanted
-                    .into_iter()
-                    .map(|queued| {
-                        let email = mailer.single(&queued);
-                        (vec![queued], email)
-                    })
-                    .collect()
+                ClaimEmailsQueryView::immediate(BATCH)
             };
-            for (batch, email) in batches {
-                let Some(first) = batch.first() else { continue };
-                let Some(email) = email else {
-                    record(smart_db, &batch, EmailOutcome::Dropped).await;
-                    continue;
+            let claimed: Vec<QueuedEmail> = match smart_db.fetch_all(&claim).await {
+                Ok(claimed) if !claimed.is_empty() => claimed,
+                Ok(_) => break,
+                Err(e) => {
+                    tracing::warn!("Notification e-mails: queue unreadable: {e}");
+                    break;
+                }
+            };
+            let mut by_recipient: BTreeMap<u64, Vec<QueuedEmail>> = BTreeMap::new();
+            for queued in claimed {
+                by_recipient
+                    .entry(queued.recipient_id)
+                    .or_default()
+                    .push(queued);
+            }
+            for (recipient_id, items) in by_recipient {
+                let (wanted, dropped): (Vec<QueuedEmail>, Vec<QueuedEmail>) =
+                    items.into_iter().partition(|queued| queued.email_on);
+                record(smart_db, &dropped, EmailOutcome::Dropped).await;
+                let batches: Vec<(Vec<QueuedEmail>, Option<NotificationEmail>)> = if digest {
+                    let email = mailer.digest(&wanted);
+                    vec![(wanted, email)]
+                } else {
+                    wanted
+                        .into_iter()
+                        .map(|queued| {
+                            let email = mailer.single(&queued);
+                            (vec![queued], email)
+                        })
+                        .collect()
                 };
-                match sender.send(&first.email, &email).await {
-                    Ok(()) => {
-                        record(smart_db, &batch, EmailOutcome::Sent).await;
-                        sent += 1;
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            recipient_id,
-                            alias = email.alias,
-                            "Notification e-mail refused: {e}"
-                        );
-                        record(
-                            smart_db,
-                            &batch,
-                            EmailOutcome::Refused {
-                                max_attempts: MAX_ATTEMPTS,
-                            },
-                        )
-                        .await;
+                for (batch, email) in batches {
+                    let Some(first) = batch.first() else { continue };
+                    let Some(email) = email else {
+                        record(smart_db, &batch, EmailOutcome::Dropped).await;
+                        continue;
+                    };
+                    match sender.send(&first.email, &email).await {
+                        Ok(()) => {
+                            record(smart_db, &batch, EmailOutcome::Sent).await;
+                            sent += 1;
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                recipient_id,
+                                alias = email.alias,
+                                "Notification e-mail refused: {e}"
+                            );
+                            record(
+                                smart_db,
+                                &batch,
+                                EmailOutcome::Refused {
+                                    max_attempts: MAX_ATTEMPTS,
+                                },
+                            )
+                            .await;
+                        }
                     }
                 }
             }

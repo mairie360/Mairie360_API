@@ -302,7 +302,8 @@ pub struct QueuedEmail {
     pub email_on: bool,
 }
 
-/// Claims at most `limit` notifications whose e-mail is due and that no other instance is sending:
+/// Claims at most `limit` notifications (immediate) or the notifications of at most `limit`
+/// recipients (digest, every pending row of those recipients, no row cap) whose e-mail is due and that no other instance is sending:
 /// the `immediate` ones (the recipient's frequency, `NULL` = immediate), or every pending one of a
 /// recipient on a digest whose oldest pending notification waited the digest's period (1 hour or
 /// 1 day). A claim counts one attempt and holds the row for `attempts` minutes (a lease, so that
@@ -322,7 +323,7 @@ impl ClaimEmailsQueryView {
         }
     }
 
-    /// The notifications of at most `limit` recipients whose digest is due.
+    /// Every pending notification of at most `limit` recipients whose digest is due.
     #[must_use]
     pub fn digest(limit: u32) -> Self {
         Self {
@@ -353,7 +354,7 @@ impl ApiRequestDto for ClaimEmailsQueryView {
                            AND (q.email_last_attempt_at IS NULL \
                                 OR q.email_last_attempt_at < now() - make_interval(mins => q.email_attempts)) \
                  END \
-           ORDER BY q.id LIMIT CASE WHEN $2 THEN 1000 ELSE $1 END \
+           ORDER BY q.id LIMIT CASE WHEN $2 THEN NULL::bigint ELSE $1 END \
            FOR UPDATE OF q SKIP LOCKED \
          ), claimed AS ( \
            UPDATE notifications c SET email_attempts = c.email_attempts + 1, email_last_attempt_at = now() \
