@@ -12,7 +12,7 @@
 # Exports JWT_PRIVATE_KEY, JWT_PUBLIC_KEY, TOTP_ENCRYPTION_KEY, INTERNAL_API_TOKEN,
 # COMPLIANCE_API_TOKEN and ADMIN_JWT
 # (user 1, the Admin seeded by liquibase, valid 2 hours) and defines sign_jwt and sign_jwt_file.
-# Needs openssl 3.
+# Needs openssl 3, and node for sign_jwt_file.
 
 if [ -z "${JWT_PRIVATE_KEY:-}" ] || [ -z "${JWT_PUBLIC_KEY:-}" ]; then
     JWT_PRIVATE_KEY="$(openssl genpkey -algorithm ed25519 2>/dev/null)" || return 1
@@ -71,16 +71,29 @@ sign_jwt() {
 }
 
 # sign_jwt_file <file> <role> <ttl-seconds> <sub>...: writes { "<sub>": "<EdDSA JWT>", ... } to
-# <file>, for k6, whose WebCrypto cannot sign Ed25519.
+# <file>, for k6, whose WebCrypto cannot sign Ed25519. Signed by one node process (thousands of
+# tokens: one openssl run per token took minutes), with the same header and claims as sign_jwt.
 sign_jwt_file() {
-    local file="$1" role="$2" ttl="$3" sub separator='{'
+    local file="$1" role="$2" ttl="$3"
     shift 3
-    : >"$file" || return 1
-    for sub in "$@"; do
-        printf '%s"%s":"%s"' "$separator" "$sub" "$(sign_jwt "$sub" "$role" "$ttl")" >>"$file" || return 1
-        separator=','
-    done
-    printf '}\n' >>"$file"
+    # The key reaches this node process only (a prefix assignment: it is not exported, the template keeps
+    # it out of the environment of the services).
+    JWT_KID="$JWT_KID" JWT_PRIVATE_KEY="$JWT_PRIVATE_KEY" node -e '
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const [file, role, ttl, ...subs] = process.argv.slice(1);
+const key = crypto.createPrivateKey(process.env.JWT_PRIVATE_KEY);
+const b64url = (value) => Buffer.from(value).toString("base64url");
+const header = b64url(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: process.env.JWT_KID }));
+const exp = Math.floor(Date.now() / 1000) + Number(ttl);
+const tokens = {};
+for (const sub of subs) {
+  const payload = b64url(JSON.stringify({ sub, role, exp, iss: "mairie360-core", aud: "mairie360" }));
+  const signature = crypto.sign(null, Buffer.from(`${header}.${payload}`), key).toString("base64url");
+  tokens[sub] = `${header}.${payload}.${signature}`;
+}
+fs.writeFileSync(file, `${JSON.stringify(tokens)}\n`);
+' "$file" "$role" "$ttl" "$@"
 }
 
 ADMIN_JWT="$(sign_jwt 1 admin 7200)" || return 1
