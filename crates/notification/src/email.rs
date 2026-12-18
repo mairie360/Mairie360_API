@@ -23,8 +23,10 @@ use crate::model::{label, link_path, NotificationType};
 
 /// A refused e-mail is tried at most this many times, then left `failed`.
 pub const MAX_ATTEMPTS: i32 = 5;
-/// Notifications (or digest recipients) claimed per round.
-const BATCH: u32 = 50;
+/// Claimed per query: one notification (or one digest recipient), sent right after. A claim holds
+/// its row for at least one minute (`email_attempts` minutes), longer than the 20 s a send can take
+/// ([`SEND_TIMEOUT`]), so no other instance can reclaim a row this one has yet to send.
+const BATCH: u32 = 1;
 /// Public URL of the single front, where the links of the e-mails lead.
 pub const APP_PUBLIC_URL: &str = "APP_PUBLIC_URL";
 /// Optional name of the town hall shown in the e-mails.
@@ -200,10 +202,10 @@ pub async fn send_due(
 ) -> usize {
     let mut sent = 0;
     for digest in [false, true] {
-        // On the fly: nothing is capped. The immediate e-mails are claimed `BATCH` at a time and a
-        // digest one recipient at a time (all their pending notifications go in one e-mail), until
-        // nothing is due. Each claim is leased, so a row is never claimed twice in a round, and a
-        // row is only claimed shortly before it is sent.
+        // On the fly, nothing is capped: one notification (or one digest recipient, whose pending
+        // notifications go in a single e-mail) is claimed and sent, until nothing is due. The claim
+        // is leased, so a row is not claimed twice in a round, and it is made right before the
+        // send, so the lease cannot run out while other e-mails are being sent.
         loop {
             let claim = if digest {
                 ClaimEmailsQueryView::digest(1, MAX_ATTEMPTS)
