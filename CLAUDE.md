@@ -407,6 +407,31 @@ values reaches a container log: each module replaces the two placeholder steps w
 deliberate errors included. The marker opens its session on the authentication API (`targets:` /
 `target: auth` on the step): only the steps that give it a session, the sign-in errors are played by
 the journey of `Auth_API`.
+## Feature flags (MAIR-1461)
+
+A feature can ship in the image without being switched on: images are promoted from dev to prod
+without a rebuild, so the flags are read **at startup** from `FEATURE_FLAGS` (the lib's
+`mairie360_api_lib::features`). `main.rs` builds `FeatureFlags::from_env()` once, logs the enabled
+flags and registers them as `web::Data<FeatureFlags>` on the whole application, so every module
+sees them without going through `ModuleStates`.
+
+- Value: comma-separated flag names, or `*` for every flag; unset or empty = every flag off.
+  Deploiment sets `*` in dev and staging and the validated list in prod; every compose stack sets
+  `FEATURE_FLAGS: "*"` on the `mairie360` service (`tests/mair_1461_feature_flags.rs` checks it).
+- Gating a route: wrap the feature's scope or resource with
+  `mairie360_api_lib::features::feature_gate("<flag>")`, **inside** the `/api` scope (in the
+  module's `scope()` / `mount`), e.g. `web::scope("/reports").wrap(feature_gate("monthly-reports"))`.
+  While the flag is off it answers before the handler with exactly what actix answers for a path
+  no route matches (an empty `404`, completed by `default_headers()` like any other); the JWT gate
+  runs first, so a disabled feature cannot be told from a path the API does not serve (`401`
+  without a valid token, the same `404` with one). A handler that only changes its behaviour reads
+  `web::Data<FeatureFlags>` and asks `is_enabled("<flag>")`.
+- A flag name is lowercase kebab-case and named after the feature, never a ticket number
+  (`feature_gate` panics on an invalid name when the app is built), and it must be declared in
+  Deploiment's `features.yaml`, or prod never turns it on.
+- The routes of a disabled feature stay in the OpenAPI document; remove the flag (and the gate)
+  once the feature is validated everywhere.
+
 ## Layout
 
 - `src/main.rs` starts logs and traces with the lib's `init_telemetry`, builds `AppState` from `REDIS_URL` +

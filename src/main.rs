@@ -19,6 +19,7 @@ use mairie360_api::request_log::request_logger;
 
 use mairie360_api::rate_limit::{route_rate_limit, RouteLimiter};
 use mairie360_api_lib::env_manager::{get_critical_env_var, get_env_var};
+use mairie360_api_lib::features::FeatureFlags;
 use mairie360_api_lib::logging::telemetry::{init_telemetry, TracingLogger};
 use mairie360_api_lib::request_log::{hide_query, restore_query, RedactedRootSpanBuilder};
 use mairie360_api_lib::security::JwtMiddleware;
@@ -70,6 +71,13 @@ async fn main() -> std::io::Result<()> {
     let docs_enabled = api_docs_enabled(get_env_var(API_DOCS_ENABLED).as_deref());
     tracing::info!(docs_enabled, "Swagger UI and OpenAPI document served");
 
+    // Feature flags (MAIR-1461): read once, at startup, since the image is promoted from dev to
+    // prod without a rebuild. App data of the whole application, so every module can hide the
+    // routes of a feature that is off behind `mairie360_api_lib::features::feature_gate`.
+    let feature_flags = FeatureFlags::from_env();
+    tracing::info!(feature_flags = %feature_flags, "enabled feature flags");
+    let feature_flags = web::Data::new(feature_flags);
+
     // One limiter for every worker (counters are per pod): a budget per caller and per route, see
     // `rate_limit`. `RATE_LIMIT_PER_SECOND=0` disables it.
     let rate_limiter = RouteLimiter::from_env();
@@ -81,6 +89,7 @@ async fn main() -> std::io::Result<()> {
             // The stream of the notifications, for the modules whose actions notify an agent
             // (`notification::publish` once their transaction is committed).
             .app_data(modules.notification.hub.clone())
+            .app_data(feature_flags.clone())
             .configure(|cfg| core.register(cfg))
             .app_data(rate_limiter.clone())
             // Method and path only, never the query string (MAIR-290, see `request_log`).

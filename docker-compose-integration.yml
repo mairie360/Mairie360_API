@@ -251,6 +251,9 @@ services:
       # pair per run from the matching *_test.sh script (test_secrets.sh), which also signs the
       # runners' tokens with it: no key or token is committed.
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?JWT_PUBLIC_KEY must be set, run the matching *_test.sh script}
+      # Feature flags (MAIR-1461): every feature on in the local and test stacks; Deploiment sets
+      # `*` in dev and staging and the validated list in prod.
+      FEATURE_FLAGS: "*"
       # The fake S3 of the stack: the presigned URLs the API signs name this host, which newman
       # reaches on the same network (the course files journey uploads and reads a PDF).
       S3_ENDPOINT: http://s3mock:9090
