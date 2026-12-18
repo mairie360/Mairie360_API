@@ -9,6 +9,8 @@ edition = "2021"
 publish = false
 
 [dependencies]
+# The notification of the agents reminded of a mandatory course (MAIR-1396).
+notification = { path = "../notification" }
 actix-web = "4"
 async-trait = "0.1.89"
 chrono = { version = "0.4", features = ["serde"] }

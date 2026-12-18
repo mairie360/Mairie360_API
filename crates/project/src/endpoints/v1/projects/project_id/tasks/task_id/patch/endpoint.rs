@@ -6,6 +6,7 @@ use mairie360_api_lib::state::AppState;
 
 use crate::endpoints::db_error::{classify_db_error, DbFailure};
 
+use crate::database::tasks::assignment::view::{TaskAssignment, TaskAssignmentQueryView};
 use crate::database::tasks::create_task::view::{
     TaskPriority as DbTaskPriority, TaskStatus as DbTaskStatus,
 };
@@ -19,6 +20,7 @@ use crate::endpoints::v1::projects::project_id::get::view::TaskPriority;
 use crate::endpoints::v1::projects::project_id::tasks::task_id::patch::view::PatchTaskView;
 use crate::endpoints::v1::projects::project_id::tasks::task_id::TaskPathParams;
 use crate::endpoints::validation::ValidatedJson;
+use mairie360_api_lib::database::db_interface::id_from_sql;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PatchTaskError {
@@ -85,7 +87,7 @@ async fn trigger_patch_task(
     task_id: u64,
     user_id: u64,
     view: PatchTaskView,
-) -> Result<(), PatchTaskError> {
+) -> Result<notification::Emitted, PatchTaskError> {
     if view
         .name
         .as_deref()
@@ -105,6 +107,11 @@ async fn trigger_patch_task(
         return Err(PatchTaskError::BadRequest);
     }
 
+    // The assignee before the change: only a new one is notified (MAIR-1396).
+    let previous = match view.assigned_to {
+        Some(Some(_)) => Some(assignment(tx, project_id, task_id).await?),
+        _ => None,
+    };
     let updated: i32 = tx
         .fetch_scalar(&PatchTaskQueryView::new(
             project_id,
@@ -133,12 +140,50 @@ async fn trigger_patch_task(
         )?;
 
     match (updated, view.assigned_to) {
-        (TASK_UPDATED, _) => Ok(()),
+        (TASK_UPDATED, Some(Some(assignee))) => {
+            let was = previous.and_then(|previous| previous.assigned_to);
+            if was.map(id_from_sql) == Some(assignee) {
+                return Ok(notification::Emitted::default());
+            }
+            let task = assignment(tx, project_id, task_id).await?;
+            notification::emit(
+                tx,
+                &notification::NotificationInput::task_assigned(
+                    assignee,
+                    user_id,
+                    project_id,
+                    task_id,
+                    &task.title,
+                ),
+            )
+            .await
+            .map_err(|e| {
+                classify_db_error("projects/project_id/tasks/task_id/patch notification", &e);
+                PatchTaskError::DatabaseError
+            })
+        }
+        (TASK_UPDATED, _) => Ok(notification::Emitted::default()),
         (TASK_STATUS_NOT_IN_PROJECT, _) => Err(PatchTaskError::StatusNotInProject),
         // The task exists (checked by `require_access`): the new assignee was refused.
         (_, Some(Some(_))) => Err(PatchTaskError::AssigneeNotInProject),
         (_, _) => Err(PatchTaskError::NotFound),
     }
+}
+
+/// The title and assignee of the task, read in the transaction of the change.
+async fn assignment(
+    tx: &mut SmartTransaction,
+    project_id: u64,
+    task_id: u64,
+) -> Result<TaskAssignment, PatchTaskError> {
+    tx.fetch_one(&TaskAssignmentQueryView::new(project_id, task_id))
+        .await
+        .map_err(|e| {
+            match classify_db_error("projects/project_id/tasks/task_id/patch assignee", &e) {
+                DbFailure::NotFound => PatchTaskError::NotFound,
+                _ => PatchTaskError::DatabaseError,
+            }
+        })
 }
 
 #[utoipa::path(
@@ -224,6 +269,7 @@ async fn trigger_patch_task(
 #[patch("/")]
 pub async fn patch_task(
     state: web::Data<AppState>,
+    notifier: Option<web::Data<notification::NotificationHub>>,
     auth_user: AuthenticatedUser,
     params: web::Path<TaskPathParams>,
     view: ValidatedJson<PatchTaskView>,
@@ -245,7 +291,7 @@ pub async fn patch_task(
     if access.closed {
         return Err(PatchTaskError::ProjectClosed);
     }
-    trigger_patch_task(
+    let notified = trigger_patch_task(
         &mut tx,
         params.project_id(),
         params.task_id(),
@@ -254,6 +300,7 @@ pub async fn patch_task(
     )
     .await?;
     commit(tx, "projects/project_id/tasks/task_id/patch").await?;
+    notification::publish(notifier.as_ref().map(|hub| hub.get_ref()), notified).await;
     Ok(HttpResponse::NoContent().finish())
 }
 

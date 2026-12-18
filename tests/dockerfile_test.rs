@@ -178,3 +178,33 @@ fn both_images_give_large_allocations_back_to_the_system() {
         );
     }
 }
+
+/// The dependency-cache layer builds the workspace from the manifests alone: a crate whose
+/// `Cargo.toml` is not copied fails the image build ("failed to load manifest for workspace member").
+#[test]
+fn every_workspace_crate_manifest_is_copied_by_both_images() {
+    let mut crates: Vec<String> = std::fs::read_dir("crates")
+        .expect("crates folder")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    crates.sort();
+    assert!(!crates.is_empty());
+    for dockerfile in ["Dockerfile", "development.Dockerfile"] {
+        let content = std::fs::read_to_string(dockerfile).expect(dockerfile);
+        for name in &crates {
+            let manifest = format!("crates/{name}/Cargo.toml crates/{name}/Cargo.toml");
+            assert!(
+                content
+                    .lines()
+                    .any(|line| line.trim_end().ends_with(&manifest)),
+                "{dockerfile} does not copy the manifest of crates/{name}"
+            );
+        }
+    }
+}

@@ -20,6 +20,8 @@ pub struct ModuleStates {
     /// Chats, messages (and their attachments, in the bucket of the ELearning module) and their
     /// realtime delivery.
     pub message: message_api::MessageModule,
+    /// The notifications of the agents: written by the other modules, listed, pushed and e-mailed.
+    pub notification: notification::NotificationModule,
     /// Projects, tasks, statuses, templates and members.
     pub project: web::Data<AppState>,
 }
@@ -48,6 +50,8 @@ impl ModuleStates {
             // Also starts the relay and the listener of the WebSocket events.
             message: message_api::MessageModule::start(state.clone(), redis_url)
                 .with_storage(storage),
+            // Also starts its stream, the purge, the sign-in alerts and the mailer.
+            notification: notification::NotificationModule::start(state.clone(), redis_url),
             project: state.clone(),
         }
     }

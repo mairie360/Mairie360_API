@@ -41,7 +41,8 @@ impl ResponseError for NotificationSettingsError {
     summary = "Read one's notification settings",
     description = "Returns the notification settings of the user carried by the JWT, per \
                    channel (e-mail, push, desktop), per module (messages, projects, \
-                   calendar, system updates) and the sign-in alert e-mail (`login_alerts`). A user who never saved any setting gets every field `null`: the \
+                   calendar, system updates, trainings), the sign-in alert e-mail (`login_alerts`) and how the notifications are e-mailed \
+                   (`email_frequency`: `immediate`, `hourly` or `daily` digest). A user who never saved any setting gets every field `null`: the \
                    application defaults apply.",
     responses(
         (
@@ -56,7 +57,9 @@ impl ResponseError for NotificationSettingsError {
                 "projects": null,
                 "calendar": false,
                 "system_updates": null,
-                "login_alerts": true
+                "login_alerts": true,
+                "training": null,
+                "email_frequency": "daily"
             })
         ),
         (
@@ -121,12 +124,14 @@ pub async fn get_my_notification_settings(
                 "projects": null,
                 "calendar": null,
                 "system_updates": true,
-                "login_alerts": true
+                "login_alerts": true,
+                "training": true,
+                "email_frequency": null
             })
         ),
         (
             status = 400,
-            description = "Malformed JSON body, or a field that is neither a boolean nor `null`.",
+            description = "Malformed JSON body, or a field that is neither a boolean nor `null` (`email_frequency`: `immediate`, `hourly`, `daily` or `null`).",
             body = String,
             content_type = "text/plain",
             example = json!("Json deserialize error: invalid type: string \"yes\", expected a boolean")

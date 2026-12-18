@@ -66,6 +66,7 @@ async fn modules_as(role: &str) -> ModuleStates {
             std::sync::Arc::new(NoStorage),
         ),
         message: message_api::MessageModule::idle(state.clone()),
+        notification: notification::NotificationModule::idle(state.clone()),
         project: state,
     }
 }

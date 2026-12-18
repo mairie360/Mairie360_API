@@ -34,6 +34,8 @@ x-common-env: &common-env
   RESEND_BASE_URL: "http://fake-resend:8080"
   EMAIL_DOMAIN: "mairie360.local"
   EMAIL_SENDER_NAME: "Mairie 360 (dev)"
+  # Links of the notification e-mails (MAIR-1397): the front of the stack.
+  APP_PUBLIC_URL: "http://localhost:5000"
   # Attachments of the ELearning module: the API only signs URLs with these, it never calls S3, so
   # throwaway credentials are enough in this stack.
   S3_BUCKET: mairie360-elearning

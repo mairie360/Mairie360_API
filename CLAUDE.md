@@ -174,9 +174,45 @@ application; it starts no background task. Every route of the module is behind t
   reads and writes. `tests/k6_coverage_test.rs` fails in `cargo test` when an operation of the
   contract has no k6 handler, or two.
 
+**Notification** (`crates/notification`, epic MAIR-1392): the notifications of the agents (table
+`notifications`, Database MAIR-1393), under `/api/v1/notifications/`: the paginated list (newest
+first, `limit` 1-100, cursor `before`), the unread count, consuming one or all (a consumed
+notification is deleted) and the stream `/notifications/ws` (one frame per new notification or new
+count, the same socket code as the chats: crate `crates/realtime_delivery`, shared with Message, and
+a Redis relay on the channel `<role>:notifications`, so a notification written on one pod reaches a
+socket held by another). A client that reconnects reads the list again: the stream carries nothing
+missed.
+
+- **Every action that notifies goes through `notification::emit`** (or `emit_all`), never an
+  `INSERT INTO notifications` of its own: `emit(tx, input)` runs in the transaction of the action
+  (a rolled-back action leaves no notification), never notifies the author, skips an archived or
+  suspended account and a type the recipient turned off (`user_notification_settings`), and
+  decides whether the notification is e-mailed. It answers an `Emitted` (`#[must_use]`) that the
+  handler hands to `notification::publish(hub, emitted)` **after** the commit, for the stream.
+  Types and their targets (`NotificationInput::*`): `mention` (Message, post and edit of a
+  message), `task_assigned` (Project, creation of a task and change of its assignee),
+  `event_invited` (Calendar, creation of an event and added participant), `training_reminder`
+  (ELearning, `POST …/reminders/`), `login_alert` (written by the module itself from the
+  stolen-session alerts the authentication API queues, every `NOTIFICATION_ALERT_INTERVAL_SECONDS`,
+  default 15; never e-mailed: the authentication API sends its own e-mail). A target carries ids
+  and a title, never a body; `notification::model::link_path` is the link of each kind (the BFF
+  builds the same ones). A new type: a variant of `NotificationType`, its constructor, its sentence
+  and link, its e-mail template, the `CHECK` of the table in Database, and the BFF and front.
+- **E-mails** (MAIR-1397): the mailer of the module sends the `pending` notifications, one e-mail
+  each (templates `notification-mention`, `notification-task-assigned`, `notification-event-invited`,
+  `notification-training-reminder`: the type names are hyphenated; `login_alert` is never e-mailed) or, with `email_frequency` `hourly` / `daily`, one digest
+  (`notification-digest`) of those not consumed meanwhile; a refused e-mail is retried
+  `MAX_ATTEMPTS` times, then left `failed`. It needs `APP_PUBLIC_URL` (base of the links, the front)
+  and the Resend configuration; without them it does not start and says so. The templates must be
+  published in Resend before a deployment. `NOTIFICATION_EMAIL_INTERVAL_SECONDS` (default 30).
+- **Purge**: every hour, `fn_purge_notifications()` deletes the read ones and those past 90 days.
+- Tests: `crates/notification/tests/notifications.rs` (emit, routes, stream, two pods, e-mails,
+  purge, sign-in alerts) and `tests/mair_1396_notification_types.rs` (one notification per type
+  through the real routes of each module).
+
 **ZAP and k6 run one module at a time**, to keep the memory of a run low. `tests/modules.json`
 maps each module (`server` for the probes and the global search, `core`, `project`, `calendar`,
-`message`, `elearning`) to its path prefixes, the longest prefix winning.
+`message`, `elearning`, `notification`) to its path prefixes, the longest prefix winning.
 
 - `tests/modules.json` is the only list of modules: `scripts/modules.sh` (sourced by both scripts)
   reads its keys in file order and picks the modules of a run: `TEST_MODULES` (commas or spaces,

@@ -1023,6 +1023,7 @@ dependencies = [
  "jsonwebtoken",
  "log",
  "mairie360_api_lib",
+ "notification",
  "once_cell",
  "serde",
  "serde_json",
@@ -2063,6 +2064,7 @@ dependencies = [
  "futures-util",
  "jsonwebtoken",
  "mairie360_api_lib",
+ "notification",
  "object_storage",
  "once_cell",
  "serde",
@@ -4042,6 +4044,7 @@ dependencies = [
  "log",
  "mairie360_api_lib",
  "message_api",
+ "notification",
  "percent-encoding",
  "project_api",
  "rust-s3",
@@ -4175,8 +4178,10 @@ dependencies = [
  "futures-util",
  "jsonwebtoken",
  "mairie360_api_lib",
+ "notification",
  "object_storage",
  "once_cell",
+ "realtime_delivery",
  "redis",
  "serde",
  "serde_json",
@@ -4317,6 +4322,26 @@ name = "nonzero_ext"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38bf9645c8b145698bb0b18a4637dcacbc421ea49bef2317e4fd8065a387cf21"
+
+[[package]]
+name = "notification"
+version = "0.1.0"
+dependencies = [
+ "actix-codec",
+ "actix-test",
+ "actix-web",
+ "awc",
+ "futures-util",
+ "jsonwebtoken",
+ "mairie360_api_lib",
+ "realtime_delivery",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "utoipa",
+]
 
 [[package]]
 name = "ntapi"
@@ -5201,6 +5226,7 @@ dependencies = [
  "jsonwebtoken",
  "log",
  "mairie360_api_lib",
+ "notification",
  "once_cell",
  "serde",
  "serde_json",
@@ -5505,6 +5531,22 @@ checksum = "c4ed38b89c2c77ff968c524145ad65fb010f38af5c7a224b53b81d47ac2daa81"
 dependencies = [
  "bytemuck",
  "font-types",
+]
+
+[[package]]
+name = "realtime_delivery"
+version = "0.1.0"
+dependencies = [
+ "actix-web",
+ "actix-ws",
+ "dashmap",
+ "futures-util",
+ "mairie360_api_lib",
+ "redis",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

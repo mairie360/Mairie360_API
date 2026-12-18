@@ -19,7 +19,7 @@ use crate::endpoints::error::{classify, unexpected, DbFailure};
 use crate::endpoints::v1::id::get::view::MessageView;
 use crate::endpoints::v1::id::messages::post::view::{PostMessageResultView, PostMessageView};
 use crate::endpoints::v1::id::messages::tags::{
-    check_tags, mention_recipients, write_tags, TagsFailure,
+    check_tags, mention_recipients, notify_mentions, write_tags, TagsFailure,
 };
 use crate::endpoints::v1::id::ChatPathParams;
 use crate::endpoints::validation::ValidatedJson;
@@ -91,10 +91,11 @@ impl ResponseError for PosteMessageError {
     }
 }
 
-/// The message posted and the members it mentions.
+/// The message posted, the members it mentions and their notifications.
 struct Posted {
     result: PostMessageResultView,
     mentioned: Vec<u64>,
+    notifications: notification::Emitted,
 }
 
 /// Names the pending attachments `ids` by message `message_id`: each must be a pending upload of
@@ -196,6 +197,7 @@ async fn trigger_post_message(
     } else {
         Vec::new()
     };
+    let notifications = notify_mentions(tx, chat_id, user_id, message_id, &mentioned).await?;
     // Read back in the same transaction: the author gets the message with its quote, tags and
     // reactions exactly as the history will return it.
     let message: Message = tx
@@ -208,6 +210,7 @@ async fn trigger_post_message(
     Ok(Posted {
         result: PostMessageResultView::new(MessageView::from(message)),
         mentioned,
+        notifications,
     })
 }
 
@@ -230,7 +233,8 @@ async fn trigger_post_message(
                    `GET /api/v1/chats/{chat_id}/mention-groups/`) and `links` (`{kind: project | task | event, id}` the \
                    author may read). They are read back on the message by `GET /api/v1/chats/{chat_id}/`. Every member \
                    mentioned (by id, by `@everyone` or through a group) but the author also gets a `MENTIONED` \
-                   signal. A tag the author may not make answers `400` and posts nothing.\n\n \
+                   signal and a `mention` notification (`GET /api/v1/notifications/`, unless they turned the \
+                   messaging notifications off). A tag the author may not make answers `400` and posts nothing.\n\n \
                    **Files** (optional): `attachment_ids` names up to 10 attachments the author signed for \
                    this chat (`POST /api/v1/chats/{chat_id}/attachments/`) and sent to the storage. Each must \
                    be a pending upload of the author in this chat whose file was received with the signed \
@@ -334,6 +338,7 @@ pub async fn post_message(
     state: web::Data<AppState>,
     sse_state: web::Data<crate::realtime::state::AppState>,
     storage: Option<web::Data<dyn FileStorage>>,
+    notifier: Option<web::Data<notification::NotificationHub>>,
     auth_user: AuthenticatedUser,
     view: ValidatedJson<PostMessageView>,
     params: web::Path<ChatPathParams>,
@@ -372,6 +377,12 @@ pub async fn post_message(
             ))
             .await;
     }
+    // The bell of every screen (MAIR-1396), once the message is committed.
+    notification::publish(
+        notifier.as_ref().map(|hub| hub.get_ref()),
+        posted.notifications,
+    )
+    .await;
     Ok(HttpResponse::Ok().json(posted.result))
 }
 

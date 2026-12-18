@@ -59,6 +59,7 @@ use utoipa::OpenApi;
         super::notifications::view::PatchNotificationSettingsView,
         crate::database::users::get_preferences::UserPreferences,
         crate::database::users::get_notification_settings::UserNotificationSettings,
+        crate::database::users::get_notification_settings::EmailFrequency,
         super::two_factor::view::TwoFactorStatusView,
         super::two_factor::view::TwoFactorSetupView,
         super::two_factor::view::TwoFactorCodeView,

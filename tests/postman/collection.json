@@ -32871,6 +32871,592 @@
       ]
     },
     {
+      "name": "Notification (MAIR-1394)",
+      "item": [
+        {
+          "name": "The Admin invites the agent to an event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Réunion de la commission travaux\",\n  \"description\": \"Point sur le chantier de l'école\",\n  \"events_start_time\": \"2026-10-07T08:00:00Z\",\n  \"events_end_time\": \"2026-10-07T09:00:00Z\",\n  \"location\": \"Salle du conseil\",\n  \"members\": [\n    2\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 201\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "pm.collectionVariables.set(\"notification_event_id\", pm.response.json().event_id);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "The agent finds the invitation in their notifications",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_agent}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/?limit=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "const eventId = pm.collectionVariables.get(\"notification_event_id\");",
+                  "const item = pm.response.json().items.find((n) => n.type === \"event_invited\" && String(n.target.id) === String(eventId));",
+                  "pm.test(\"MAIR-1396 One invitation, from the Admin, for that event\", function () {",
+                  "    pm.expect(item, \"notification of the event\").to.be.an(\"object\");",
+                  "    pm.expect(item.actor.id).to.eql(1);",
+                  "    pm.expect(item.target.kind).to.eql(\"event\");",
+                  "    pm.expect(item.target.date).to.eql(\"2026-10-07\");",
+                  "});",
+                  "pm.collectionVariables.set(\"notification_id\", item.id);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "A page size outside 1..100 is refused",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_agent}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/?limit=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "0"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "pm.test(\"The refusal names the parameter\", function () {",
+                  "    pm.expect(pm.response.text()).to.include(\"limit\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "The bell counts the unread notifications",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_agent}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/unread-count/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "unread-count",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"At least the invitation\", function () {",
+                  "    pm.expect(pm.response.json().unread_count).to.be.at.least(1);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Another agent cannot consume the notification",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/{{notification_id}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "{{notification_id}}",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "The agent consumes the notification",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_agent}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/{{notification_id}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "{{notification_id}}",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () {",
+                  "    pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "A notification is consumed once",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_agent}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/{{notification_id}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "{{notification_id}}",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "A notification id that is not an integer is refused",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_agent}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/abc/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "abc",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "The agent consumes every notification",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_agent}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () {",
+                  "    pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Nothing is left unread",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_agent}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/unread-count/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "unread-count",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"The badge is empty\", function () {",
+                  "    pm.expect(pm.response.json().unread_count).to.eql(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "The stream is not opened without the WebSocket handshake",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_agent}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/ws",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "ws"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "pm.test(\"The connection is not upgraded\", function () {",
+                  "    pm.expect(pm.response.headers.get('Upgrade')).to.be.undefined;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "The stream refuses a forged JWT",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_forged}}",
+                "type": "text"
+              },
+              {
+                "key": "Connection",
+                "value": "Upgrade"
+              },
+              {
+                "key": "Upgrade",
+                "value": "websocket"
+              },
+              {
+                "key": "Sec-WebSocket-Version",
+                "value": "13"
+              },
+              {
+                "key": "Sec-WebSocket-Key",
+                "value": "dGhlIHNhbXBsZSBub25jZQ=="
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/ws",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "ws"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 401\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "});",
+                  "pm.test(\"The connection is not upgraded\", function () {",
+                  "    pm.expect(pm.response.headers.get('Upgrade')).to.be.undefined;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "The Admin deletes the event",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{notification_event_id}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{notification_event_id}}",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () {",
+                  "    pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
       "name": "Global search over every module (MAIR-1233)",
       "description": "`GET /api/v1/search` merges the search of each module (their own journeys are in the module folders).",
       "item": [
@@ -56576,8 +57162,16 @@
     },
     {
       "key": "openapi_coverage_exceptions",
-      "value": "{\n  \"PATCH /api/v1/events/{event_id}/validation 409\": \"Unreachable on purpose: the access check locks the event row in the decision's transaction, so a concurrent decision waits and gets 403 (tests/endpoints/validation.rs::a_decision_is_taken_once)\",\n  \"GET /api/v1/chats/ws 2xx\": \"newman cannot open a WebSocket: the 101 upgrade and the frames are tested in tests/endpoints/mair_657_websocket.rs (MAIR-657), by tests/websocket/journey.mjs and by the k6 stream scenario\",\n  \"GET /api/v1/chats/ws 404\": \"the stack has no token of an unknown or archived account: the 404 of every secured operation, this one included, is tested by tests/endpoints/token_refusals.rs (every_secured_operation_refuses_an_unknown_or_archived_account)\",\n  \"GET /api/v1/user/ 403\": \"Only with DIRECTORY_GUEST_ACCESS=none, not the stack's setting: tests/endpoints/access_matrix.rs (GuestAccessClosed)\",\n  \"GET /api/v1/user/{id}/ 403\": \"Only with DIRECTORY_GUEST_ACCESS=none, not the stack's setting: tests/endpoints/access_matrix.rs (GuestAccessClosed)\",\n  \"POST /api/v1/user/me/passkeys/ 2xx\": \"Needs a registration answer of a real authenticator: tests/endpoints/passkeys.rs (mair_810_register_sign_in_and_delete_a_passkey)\",\n  \"POST /api/v1/user/me/passkeys/ 403\": \"Same refusal as the challenge's, reached before the answer is read: tests/endpoints/passkeys.rs (mair_810_the_policy_gates_passkeys_and_the_administrator_may_allow_them)\",\n  \"POST /api/v1/user/me/passkeys/ 409\": \"Needs the same credential registered twice, which the authenticator refuses through excludeCredentials: tests/database (user_passkeys unique credential_id)\",\n  \"DELETE /api/v1/user/me/passkeys/{id}/ 2xx\": \"Needs a registered passkey: tests/endpoints/passkeys.rs (mair_810_register_sign_in_and_delete_a_passkey)\",\n  \"PATCH /api/v1/user/me/passkeys/{id}/ 2xx\": \"Needs a registered passkey, which needs a real authenticator: tests/endpoints/passkeys.rs (mair_811_rename_a_passkey)\"\n}",
+      "value": "{\"PATCH /api/v1/events/{event_id}/validation 409\": \"Unreachable on purpose: the access check locks the event row in the decision's transaction, so a concurrent decision waits and gets 403 (tests/endpoints/validation.rs::a_decision_is_taken_once)\", \"GET /api/v1/chats/ws 2xx\": \"newman cannot open a WebSocket: the 101 upgrade and the frames are tested in tests/endpoints/mair_657_websocket.rs (MAIR-657), by tests/websocket/journey.mjs and by the k6 stream scenario\", \"GET /api/v1/chats/ws 404\": \"the stack has no token of an unknown or archived account: the 404 of every secured operation, this one included, is tested by tests/endpoints/token_refusals.rs (every_secured_operation_refuses_an_unknown_or_archived_account)\", \"GET /api/v1/user/ 403\": \"Only with DIRECTORY_GUEST_ACCESS=none, not the stack's setting: tests/endpoints/access_matrix.rs (GuestAccessClosed)\", \"GET /api/v1/user/{id}/ 403\": \"Only with DIRECTORY_GUEST_ACCESS=none, not the stack's setting: tests/endpoints/access_matrix.rs (GuestAccessClosed)\", \"POST /api/v1/user/me/passkeys/ 2xx\": \"Needs a registration answer of a real authenticator: tests/endpoints/passkeys.rs (mair_810_register_sign_in_and_delete_a_passkey)\", \"POST /api/v1/user/me/passkeys/ 403\": \"Same refusal as the challenge's, reached before the answer is read: tests/endpoints/passkeys.rs (mair_810_the_policy_gates_passkeys_and_the_administrator_may_allow_them)\", \"POST /api/v1/user/me/passkeys/ 409\": \"Needs the same credential registered twice, which the authenticator refuses through excludeCredentials: tests/database (user_passkeys unique credential_id)\", \"DELETE /api/v1/user/me/passkeys/{id}/ 2xx\": \"Needs a registered passkey: tests/endpoints/passkeys.rs (mair_810_register_sign_in_and_delete_a_passkey)\", \"PATCH /api/v1/user/me/passkeys/{id}/ 2xx\": \"Needs a registered passkey, which needs a real authenticator: tests/endpoints/passkeys.rs (mair_811_rename_a_passkey)\", \"GET /api/v1/notifications/ws 2xx\": \"newman cannot open a WebSocket: the 101 upgrade and the frames are tested in crates/notification/tests/notifications.rs (MAIR-1395)\", \"GET /api/v1/notifications/ws 404\": \"the stack has no token of an unknown or archived account: the 404 of every secured operation, this one included, is tested by tests/endpoints/token_refusals.rs (every_secured_operation_refuses_an_unknown_or_archived_account)\"}",
       "type": "string"
+    },
+    {
+      "key": "notification_event_id",
+      "value": ""
+    },
+    {
+      "key": "notification_id",
+      "value": ""
     }
   ]
 }

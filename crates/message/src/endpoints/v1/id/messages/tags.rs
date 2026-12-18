@@ -164,6 +164,29 @@ pub async fn write_tags(
         })
 }
 
+/// Notifies each of `recipients` that `author_id` mentioned them in message `message_id` of chat
+/// `chat_id` (MAIR-1396), in the transaction of the message: a refused message notifies nobody.
+pub async fn notify_mentions(
+    tx: &mut SmartTransaction,
+    chat_id: u64,
+    author_id: u64,
+    message_id: u64,
+    recipients: &[u64],
+) -> Result<notification::Emitted, TagsFailure> {
+    let inputs: Vec<notification::NotificationInput> = recipients
+        .iter()
+        .map(|&recipient| {
+            notification::NotificationInput::mention(
+                recipient, author_id, chat_id, message_id, None,
+            )
+        })
+        .collect();
+    notification::emit_all(tx, &inputs).await.map_err(|e| {
+        unexpected("notify mentions", e);
+        TagsFailure::DatabaseError
+    })
+}
+
 /// The members message `message_id` mentions (users, everyone, groups), its author excepted.
 pub async fn mention_recipients(
     tx: &mut SmartTransaction,

@@ -7,7 +7,7 @@ use mairie360_api_lib::test_setup::testcontainers::core::{ContainerPort, WaitFor
 use mairie360_api_lib::test_setup::testcontainers::runners::AsyncRunner;
 use mairie360_api_lib::test_setup::testcontainers::GenericImage;
 use mairie360_api_lib::test_setup::testcontainers::ImageExt;
-use message_api::realtime::relay::RedisRelay;
+use message_api::realtime::relay::{RedisRelay, CHANNEL};
 use message_api::realtime::state::{AppState, ChatEvent};
 use tokio::sync::broadcast;
 
@@ -83,7 +83,7 @@ async fn test_mair_524_every_event_kind_crosses_the_relay() {
 
 #[test]
 fn test_the_channel_is_scoped_to_the_acl_role() {
-    let relay = RedisRelay::new("redis://message-api:secret@redis:6379").unwrap();
+    let relay = RedisRelay::new("redis://message-api:secret@redis:6379", CHANNEL).unwrap();
     assert_eq!(relay.channel(), "message-api:sse:chat-events");
 }
 
@@ -114,7 +114,7 @@ async fn test_the_relay_works_under_the_platform_acl() {
     let port = node.get_host_port_ipv4(6379).await.unwrap();
 
     let url = format!("redis://message-api:acl-test-password@{host}:{port}");
-    let relay = RedisRelay::new(&url).unwrap();
+    let relay = RedisRelay::new(&url, CHANNEL).unwrap();
     let channel = relay.channel().to_string();
     let (state, mut rx) = replica(&url, &channel).await;
     let event = ChatEvent::message_created(7, 1, 1);

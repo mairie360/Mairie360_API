@@ -98,6 +98,7 @@ use crate::endpoints::v1::events::id::members::post::view::PostMemberView;
 #[post("/")]
 pub async fn add_event_member(
     state: web::Data<AppState>,
+    notifier: Option<web::Data<notification::NotificationHub>>,
     auth_user: AuthenticatedUser,
     event_id: web::Path<u64>,
     view: JsonBody<PostMemberView>,
@@ -135,7 +136,15 @@ pub async fn add_event_member(
         Err(ApiLibError::Database(DbError::UniqueViolation(_))) => return Err(ApiError::Conflict),
         Err(error) => return Err(database_error(error)),
     }
+    let invited = crate::endpoints::v1::events::notify_invited(
+        &mut tx,
+        event_id,
+        auth_user.id,
+        &[view.user_id],
+    )
+    .await?;
     tx.commit().await.map_err(database_error)?;
+    notification::publish(notifier.as_ref().map(|hub| hub.get_ref()), invited).await;
 
     Ok(HttpResponse::Created().finish())
 }

@@ -58,12 +58,14 @@ impl ApiRequestDto for SendRemindersQueryView {
          ), inserted AS ( \
             INSERT INTO course_reminders (course_id, user_id, sent_by) \
             SELECT $1, user_id, $3 FROM targets \
-            RETURNING id \
+            RETURNING user_id \
          ) \
          SELECT to_jsonb(t) FROM ( \
             SELECT EXISTS(SELECT 1 FROM course) AS course_exists, \
                 COALESCE((SELECT is_mandatory FROM course), FALSE) AS mandatory, \
-                (SELECT count(*) FROM inserted) AS sent \
+                (SELECT count(*) FROM inserted) AS sent, \
+                (SELECT COALESCE(jsonb_agg(user_id ORDER BY user_id), '[]'::jsonb) FROM inserted) AS reminded, \
+                COALESCE((SELECT title FROM courses WHERE id = $1), '') AS title \
          ) t"
     }
 
@@ -78,11 +80,17 @@ impl ApiRequestDto for SendRemindersQueryView {
 
 /// Outcome of a [`SendRemindersQueryView`]: nothing is recorded unless the formation exists and
 /// is mandatory.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SendRemindersRow {
     course_exists: bool,
     mandatory: bool,
     sent: i64,
+    /// The agents reminded, notified of the reminder (MAIR-1396).
+    #[serde(default)]
+    reminded: Vec<i32>,
+    /// Title of the formation, for the notification.
+    #[serde(default)]
+    title: String,
 }
 
 impl SendRemindersRow {
@@ -97,5 +105,15 @@ impl SendRemindersRow {
     /// Number of reminders recorded.
     pub fn sent(&self) -> i64 {
         self.sent
+    }
+
+    /// The agents reminded.
+    pub fn reminded(&self) -> Vec<u64> {
+        self.reminded.iter().copied().map(id_from_sql).collect()
+    }
+
+    /// Title of the formation.
+    pub fn title(&self) -> &str {
+        &self.title
     }
 }

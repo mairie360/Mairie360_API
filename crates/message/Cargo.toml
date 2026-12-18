@@ -18,6 +18,10 @@ futures-util = "0.3"
 mairie360_api_lib = { version = "7.4.0", features = ["otel", "tracing-actix"] }
 # The bucket of the attachments (`messages/` prefix), shared with the course files.
 object_storage = { path = "../storage" }
+# The notifications of the members a message mentions (MAIR-1396).
+notification = { path = "../notification" }
+# Relay, connection registry and WebSocket loop shared with the Notification module (MAIR-1395).
+realtime_delivery = { path = "../realtime_delivery" }
 # Object keys of the attachments.
 uuid = { version = "1", features = ["v4"] }
 redis = { version = "1.6", default-features = false, features = ["tokio-comp"] }

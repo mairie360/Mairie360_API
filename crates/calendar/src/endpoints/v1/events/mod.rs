@@ -1,11 +1,45 @@
 use actix_web::web;
+use mairie360_api_lib::smart_db::SmartTransaction;
 
+use crate::database::event::invitation::view::{EventInvitation, EventInvitationQueryView};
 use crate::database::event::model::{is_event_date, EventInput};
-use crate::endpoints::error::ApiError;
+use crate::endpoints::error::{database_error, ApiError};
 
 pub mod doc;
 pub mod id;
 pub mod post;
+
+/// Notifies each of `members` that `actor_id` invited them to event `event_id` (MAIR-1396), in the
+/// transaction that adds them: the actor themselves is never notified.
+pub async fn notify_invited(
+    tx: &mut SmartTransaction,
+    event_id: u64,
+    actor_id: u64,
+    members: &[u64],
+) -> Result<notification::Emitted, ApiError> {
+    if members.iter().all(|&member| member == actor_id) {
+        return Ok(notification::Emitted::default());
+    }
+    let event: EventInvitation = tx
+        .fetch_one(&EventInvitationQueryView::new(event_id))
+        .await
+        .map_err(database_error)?;
+    let inputs: Vec<notification::NotificationInput> = members
+        .iter()
+        .map(|&member| {
+            notification::NotificationInput::event_invited(
+                member,
+                actor_id,
+                event_id,
+                &event.name,
+                &event.date,
+            )
+        })
+        .collect();
+    notification::emit_all(tx, &inputs)
+        .await
+        .map_err(database_error)
+}
 
 /// `events.name` is `VARCHAR(150)`.
 pub const MAX_EVENT_NAME_LENGTH: usize = 150;

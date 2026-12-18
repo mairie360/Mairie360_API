@@ -1,0 +1,25 @@
+# Realtime delivery shared by the modules of the Mairie 360 API (MAIR-1395): the Redis pub/sub relay
+# that carries events between the replicas, the registry of the WebSocket connections of a replica,
+# and the loop that serves one connection (keep-alive, token checks, close codes). Extracted from the
+# Message module; the Notification module uses it for the stream of the notifications.
+[package]
+name = "realtime_delivery"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+actix-web = "4"
+actix-ws = "0.4"
+dashmap = "6.2.1"
+futures-util = "0.3"
+mairie360_api_lib = { version = "7.3.2", features = ["otel", "tracing-actix"] }
+redis = { version = "1.6", default-features = false, features = ["tokio-comp"] }
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.140"
+tokio = { version = "1.46.0", features = ["full"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+# `start_paused`: the write deadline is tested in virtual time.
+tokio = { version = "1.46.0", features = ["full", "test-util"] }
