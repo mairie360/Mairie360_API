@@ -1,0 +1,35 @@
+# The document engine of the Mairie 360 API (epic MAIR-1263): PDF documents rendered with Typst
+# from templates published in an S3 bucket (mairie360/Templates), cached in memory, refreshed
+# periodically, with a fallback copy compiled into the binary.
+[package]
+name = "documents"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# Gzipped tar of the published bundle.
+# Async trait of the template sources (faked in tests).
+async-trait = "0.1.89"
+flate2 = "1"
+# Bounded read of the bundle streamed from the bucket.
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# Checks the data of a render against the `schema.json` of its template. No remote `$ref`
+# resolution: the schemas are self-contained.
+jsonschema = { version = "0.66", default-features = false }
+mairie360_api_lib = { version = "7.3.2", features = ["otel", "tracing-actix"] }
+# The templates bucket (same client and TLS stack as the object storage crate).
+rust-s3 = { version = "0.39.0", default-features = false, features = ["tokio-rustls-tls"] }
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.140"
+tar = { version = "0.4", default-features = false }
+tokio = { version = "1.46.0", features = ["full"] }
+tracing = "0.1.44"
+# Pinned exactly: the templates repository compiles with the API image, so with this very
+# version (MAIR-1273). Bump the three together.
+typst = "=0.15.1"
+typst-layout = "=0.15.1"
+typst-pdf = "=0.15.1"
+
+[dev-dependencies]
+serial_test = "4.0.0"

@@ -34,8 +34,19 @@ const STARTUP_DB_RETRY_DELAY: std::time::Duration = std::time::Duration::from_se
 
 //                                        -- MAIN FUNCTION --
 
-#[actix_web::main]
-async fn main() -> std::io::Result<()> {
+fn main() -> std::io::Result<()> {
+    // `mairie360-api document-check …` (MAIR-1273): the checker of the document templates, run by
+    // the CI of mairie360/Templates from this image. Same binary, so Typst is shipped once.
+    // Only picks the subcommand; nothing is authorised from the command line.
+    // nosemgrep: rust.lang.security.args.args -- argv[0] is skipped, the arguments name a mode
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("document-check") {
+        std::process::exit(i32::from(mairie360_api::document_check::run(&args[1..])));
+    }
+    actix_web::rt::System::new().block_on(serve())
+}
+
+async fn serve() -> std::io::Result<()> {
     // Logs on stdout in the format shared by every API (`RUST_LOG`, default `info`;
     // `LOG_FORMAT=json` for JSON lines), plus the trace export when `OTEL_EXPORTER_OTLP_ENDPOINT`
     // is set (MAIR-503); flushed on drop. The name is the default `OTEL_SERVICE_NAME`.
@@ -55,8 +66,17 @@ async fn main() -> std::io::Result<()> {
         return Err(std::io::Error::other("Postgres unreachable at startup"));
     }
     let data = web::Data::new(state);
+    // PDF documents (MAIR-1275): the templates of the binary are checked and serve at once; those
+    // of the templates bucket are read now (bounded) and refreshed in the background, never on a
+    // request.
+    let documents = mairie360_api::documents::start_engine()
+        .await
+        .map_err(|error| {
+            tracing::error!("Document templates: {error}");
+            std::io::Error::other(error)
+        })?;
     // Every module runs on the state of the server: one Postgres role, one pool.
-    let modules = ModuleStates::from_state(&data, &redis_url);
+    let modules = ModuleStates::from_state(&data, &redis_url, documents);
     let modules_data = web::Data::new(modules.clone());
     // The Core module only adds its own configuration to the application: it refuses to start
     // without the URL and the service secret of the authentication API, which checks the

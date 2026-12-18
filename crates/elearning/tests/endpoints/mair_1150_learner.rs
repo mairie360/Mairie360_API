@@ -4,7 +4,14 @@
 use actix_web::http::{header, StatusCode};
 use actix_web::test::{self, TestRequest};
 use chrono::Datelike;
-use elearning_api::certificate::pdf::read_back;
+use documents::DocumentEngine;
+use elearning_api::certificate::{self, Attestation};
+use elearning_api::database::formations::get_certificate::view::{
+    CertificateRow, GetCertificateQueryView,
+};
+use elearning_api::database::formations::get_my_certificates::view::{
+    CompletedFormationRow, GetMyCertificatesQueryView,
+};
 use serde_json::{json, Value};
 
 use crate::endpoints::{jwt_for, TestContext};
@@ -36,6 +43,22 @@ async fn course(ctx: &TestContext, title: &str) -> Course {
     set_attachment_duration(ctx.db(), pdf, 600).await;
     set_attachment_duration(ctx.db(), link, 300).await;
     Course { id, module }
+}
+
+/// MAIR-1276: the PDF the attestation template renders for `attestations` (rendering is
+/// deterministic, so the answer of the endpoint must be these exact bytes) and its text lines.
+fn rendered(attestations: &[Attestation]) -> (Vec<u8>, Vec<String>) {
+    let engine = DocumentEngine::shared_embedded();
+    let pdf = certificate::render(&engine, attestations).expect("the attestation renders");
+    let lines = engine
+        .template(certificate::DOCUMENT)
+        .expect("attestation template")
+        .page_lines(&certificate::template_data(attestations))
+        .expect("the attestation lays out")
+        .into_iter()
+        .flatten()
+        .collect();
+    (pdf, lines)
 }
 
 fn this_year() -> i32 {
@@ -283,17 +306,34 @@ async fn the_attestation_needs_a_completed_enrolment() {
     );
     let pdf = test::read_body(response).await;
     assert!(pdf.starts_with(b"%PDF-"));
-    assert!(pdf.ends_with(b"%%EOF\n"));
-    let text = String::from_utf8_lossy(&pdf);
-    assert!(text.contains("/Count 1"));
-    let texts = read_back::texts(&pdf);
-    for expected in [
+    let rows: Vec<CertificateRow> = ctx
+        .db()
+        .fetch_all(&GetCertificateQueryView::new(
+            agent as u64,
+            course.id as u64,
+        ))
+        .await
+        .unwrap();
+    let completed_at = rows[0].completed_at().expect("completed");
+    let (expected, lines) = rendered(&[Attestation {
+        first_name: "Agent".to_string(),
+        last_name: "Test".to_string(),
+        course_title: "Attestation unitaire".to_string(),
+        category: Some("Sécurité".to_string()),
+        completed_at,
+        duration_seconds: 900,
+    }]);
+    assert!(
+        pdf == expected,
+        "the attestation template rendered the formation"
+    );
+    for line in [
         "Agent Test",
         "Attestation unitaire",
         "Catégorie : Sécurité",
         "Durée de la formation : 15 min",
     ] {
-        assert!(texts.iter().any(|t| t == expected), "{expected}: {texts:?}");
+        assert!(lines.iter().any(|l| l == line), "{line}: {lines:?}");
     }
 }
 
@@ -325,13 +365,36 @@ async fn the_attestations_of_a_year_hold_one_page_per_completed_formation() {
         format!("attachment; filename=\"attestations-{}.pdf\"", this_year()).as_str()
     );
     let pdf = test::read_body(response).await;
-    let text = String::from_utf8_lossy(&pdf);
     assert!(pdf.starts_with(b"%PDF-"));
-    assert!(text.contains("/Count 2"));
-    let texts = read_back::texts(&pdf);
-    assert!(texts.iter().any(|t| t == "Attestation annuelle 1"));
-    assert!(texts.iter().any(|t| t == "Attestation annuelle 2"));
-    assert!(!texts.iter().any(|t| t.contains("en cours")));
+    let rows: Vec<CompletedFormationRow> = ctx
+        .db()
+        .fetch_all(&GetMyCertificatesQueryView::new(
+            agent as u64,
+            this_year(),
+            200,
+        ))
+        .await
+        .unwrap();
+    let attestations: Vec<Attestation> = rows
+        .iter()
+        .map(|row| Attestation {
+            first_name: row.first_name().to_string(),
+            last_name: row.last_name().to_string(),
+            course_title: row.title().to_string(),
+            category: row.category().map(str::to_string),
+            completed_at: row.completed_at(),
+            duration_seconds: row.duration_seconds(),
+        })
+        .collect();
+    assert_eq!(attestations.len(), 2, "one page per completed formation");
+    let (expected, lines) = rendered(&attestations);
+    assert!(
+        pdf == expected,
+        "the attestation template rendered both formations"
+    );
+    assert!(lines.iter().any(|l| l == "Attestation annuelle 1"));
+    assert!(lines.iter().any(|l| l == "Attestation annuelle 2"));
+    assert!(!lines.iter().any(|l| l.contains("en cours")));
 
     assert_eq!(status_of!(app, get("?year=2001")), StatusCode::NOT_FOUND);
     for invalid in ["?year=1999", "?year=2101", "?year=abc"] {

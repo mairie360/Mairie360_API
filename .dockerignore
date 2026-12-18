@@ -42,3 +42,4 @@ docker-compose-gdpr-marker.yml
 gdpr-simulation.yaml
 gdpr_simulation_test.sh
 docker-compose-gdpr-simulation.yml
+.templates-bundle

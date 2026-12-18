@@ -255,6 +255,16 @@ services:
       # The fake S3 of the stack: the presigned URLs the API signs name this host, which newman
       # reaches on the same network (the course files journey uploads and reads a PDF).
       S3_ENDPOINT: http://s3mock:9090
+      # MAIR-1275: the document templates are read from a bucket of the fake S3, where
+      # `templates-seed` publishes the bundle integration_test.sh builds (version `integration`):
+      # the attestation journeys check that their PDF names this version, so the API rendered with
+      # the bucket's templates, not with the copy of its binary.
+      DOCUMENT_TEMPLATES_BUCKET: mairie360-templates
+      DOCUMENT_TEMPLATES_ENDPOINT: http://s3mock:9090
+      DOCUMENT_TEMPLATES_REGION: us-east-1
+      DOCUMENT_TEMPLATES_ACCESS_KEY: integration-read-only
+      DOCUMENT_TEMPLATES_SECRET_KEY: integration-read-only
+      DOCUMENT_TEMPLATES_REFRESH_SECS: "10"
     depends_on:
       auth-ready:
         condition: service_completed_successfully
@@ -266,6 +276,8 @@ services:
         condition: service_healthy
       s3mock:
         condition: service_started
+      templates-seed:
+        condition: service_completed_successfully
 
   # The published image is distroless (no shell, no curl), so the API cannot carry its own
   # healthcheck: this sidecar polls /ready (Postgres and Redis reachable) and the services that
@@ -348,10 +360,27 @@ services:
     image: adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
     restart: always
     environment:
-      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: mairie360-elearning
-      initialBuckets: mairie360-elearning
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: mairie360-elearning,mairie360-templates
+      initialBuckets: mairie360-elearning,mairie360-templates
     expose:
       - "9090"
+    networks:
+      - backend
+
+  # Publishes the bundle of document templates (built by integration_test.sh from the templates
+  # of crates/documents/embedded) like the CI of mairie360/Templates does, before the API starts.
+  templates-seed:
+    image: curlimages/curl:latest@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
+    depends_on:
+      s3mock:
+        condition: service_started
+    volumes:
+      - ./.templates-bundle:/bundle:ro
+    command: >
+      sh -c 'until curl -fsS -o /dev/null http://s3mock:9090/mairie360-templates; do
+      echo "waiting for s3mock..."; sleep 1; done;
+      curl -fsS -X PUT -H "Content-Type: application/gzip" --data-binary @/bundle/bundle.tar.gz
+      http://s3mock:9090/mairie360-templates/templates/bundle.tar.gz && echo "bundle published"'
     networks:
       - backend
 

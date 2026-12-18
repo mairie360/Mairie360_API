@@ -28818,6 +28818,10 @@
                       "});",
                       "pm.test(\"Named after the formation\", function () {",
                       "    pm.expect(pm.response.headers.get('Content-Disposition')).to.include(`attestation-${pm.environment.get('course_id')}.pdf`);",
+                      "});",
+                      "pm.test(\"MAIR-1276 Rendered by the attestation template of the templates bucket\", function () {",
+                      "    // The bundle integration_test.sh publishes is versioned `integration`; the PDF Creator names the template and its version.",
+                      "    pm.expect(pm.response.text()).to.include('Mairie 360 - template attestation integration');",
                       "});"
                     ]
                   }
@@ -28906,6 +28910,10 @@
                       "    pm.expect(pm.response.headers.get('Content-Disposition')).to.include('attachment');",
                       "    pm.expect(pm.response.headers.get('Content-Disposition')).to.include(`attestations-${pm.collectionVariables.get('v2_year')}.pdf`);",
                       "    pm.expect(pm.response.text().startsWith('%PDF-')).to.be.true;",
+                      "});",
+                      "pm.test(\"MAIR-1276 Rendered by the attestation template of the templates bucket\", function () {",
+                      "    // The bundle integration_test.sh publishes is versioned `integration`; the PDF Creator names the template and its version.",
+                      "    pm.expect(pm.response.text()).to.include('Mairie 360 - template attestation integration');",
                       "});"
                     ]
                   }
