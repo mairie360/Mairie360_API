@@ -22,7 +22,9 @@ COPY --chown=dev:dev crates/calendar/Cargo.toml crates/calendar/Cargo.toml
 COPY --chown=dev:dev crates/core/Cargo.toml crates/core/Cargo.toml
 COPY --chown=dev:dev crates/elearning/Cargo.toml crates/elearning/Cargo.toml
 COPY --chown=dev:dev crates/message/Cargo.toml crates/message/Cargo.toml
+COPY --chown=dev:dev crates/notification/Cargo.toml crates/notification/Cargo.toml
 COPY --chown=dev:dev crates/project/Cargo.toml crates/project/Cargo.toml
+COPY --chown=dev:dev crates/realtime_delivery/Cargo.toml crates/realtime_delivery/Cargo.toml
 COPY --chown=dev:dev crates/storage/Cargo.toml crates/storage/Cargo.toml
 RUN mkdir src && echo "fn main() {}" > src/main.rs \
     && for crate in crates/*; do mkdir "$crate/src" && touch "$crate/src/lib.rs"; done
