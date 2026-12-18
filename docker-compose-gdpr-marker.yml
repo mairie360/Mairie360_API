@@ -253,6 +253,9 @@ services:
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?JWT_PUBLIC_KEY must be set, run the matching *_test.sh script}
       # Swagger UI + /api-docs/openapi.json (off by default, so off in production).
       API_DOCS_ENABLED: "true"
+      # Feature flags (MAIR-1461): every feature on in the local and test stacks; Deploiment sets
+      # `*` in dev and staging and the validated list in prod.
+      FEATURE_FLAGS: "*"
     depends_on:
       auth-ready:
         condition: service_completed_successfully
