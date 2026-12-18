@@ -125,7 +125,13 @@ impl ApiRequestDto for GetChatsQueryView {
                 COALESCE(uc.unread_count, 0) AS unread_count,
                 c.last_activity_at,
                 last_message.content AS last_message,
-                last_message.created_at AS last_message_at
+                last_message.created_at AS last_message_at,
+                (
+                    SELECT string_agg(g.name, ', ' ORDER BY g.name, g.id)
+                    FROM group_members gm
+                    INNER JOIN groups g ON g.id = gm.group_id
+                    WHERE gm.user_id = contact.id
+                ) AS contact_department
             FROM conversations c
             INNER JOIN conversation_members cm ON c.id = cm.conversation_id
             LEFT JOIN LATERAL (
@@ -199,4 +205,8 @@ pub struct GetChatsQueryResultView {
     /// Sending date of that message.
     #[serde(default)]
     pub last_message_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Names of the groups of the contact of a direct chat, `None` for a group chat or a contact
+    /// without group.
+    #[serde(default)]
+    pub contact_department: Option<String>,
 }

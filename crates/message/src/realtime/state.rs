@@ -208,6 +208,15 @@ impl realtime_delivery::registry::HasRegistry for AppState {
     fn registry(&self) -> &Registry {
         &self.registry
     }
+
+    /// The agent has a socket open: online in the lists and the header of the chats (MAIR-1483).
+    fn connection_alive<'a>(
+        &'a self,
+        api_state: &'a mairie360_api_lib::state::AppState,
+        user_id: u64,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + 'a>> {
+        Box::pin(crate::realtime::presence::mark_online(api_state, user_id))
+    }
 }
 
 /// Signal pushed when a chat changes: one text frame of the WebSocket (MAIR-657).

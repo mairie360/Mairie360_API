@@ -10,5 +10,7 @@ pub mod get_my_formation_modules;
 pub mod get_my_formations;
 pub mod get_my_summary;
 pub mod is_enrolled;
+pub mod list_reviews;
+pub mod publish_review;
 pub mod rate_formation;
 pub mod uncomplete_module;

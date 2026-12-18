@@ -3,6 +3,7 @@ pub mod doc;
 pub mod get;
 pub mod module_id;
 pub mod rating;
+pub mod reviews;
 
 /// Path parameters of the routes of a formation.
 #[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
@@ -26,6 +27,8 @@ pub fn config(cfg: &mut actix_web::web::ServiceConfig) {
             // Before `module_id::config`, whose `/{module_id}` scope would otherwise take these
             // segments for an id.
             .service(rating::endpoint::rate_formation)
+            .service(reviews::endpoint::list_formation_reviews)
+            .service(reviews::endpoint::publish_formation_review)
             .service(certificate::endpoint::get_certificate)
             .configure(module_id::config),
     );

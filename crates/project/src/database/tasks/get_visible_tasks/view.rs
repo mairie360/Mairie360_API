@@ -31,32 +31,33 @@ impl TaskFilters {
 /// `SELECT` of the cross-project task list, its `WHERE` prefix (assignee, archived) given as a
 /// literal so each variant is its own statement (no `$n IS NULL OR …` defeating the indexes).
 ///
-/// The visible projects are collected once (`project_visible_to_user_sql!`, user `$1`) in a
-/// materialized CTE, then joined to the tasks: with an assignee, the range of
-/// `idx_tasks_assignee_due` (`assigned_to, due_date, id WHERE archived_at IS NULL`, Database
-/// v3.1.0; `idx_tasks_assigned_to` before it); without, `idx_tasks_active_due` or the tasks of the
-/// visible projects through `idx_tasks_project_id`. `total` and the page are planned separately
-/// (`NOT MATERIALIZED`), so the page stops at `LIMIT`.
-macro_rules! visible_tasks_sql {
-    ($where:literal) => {
+/// The filtered tasks of the visible projects, `$scope` narrowing the scan of `tasks`.
+macro_rules! matched_tasks_sql {
+    ($scope:literal, $where:literal) => {
         concat!(
-            "WITH visible AS MATERIALIZED ( \
-                SELECT p.id, p.title FROM projects p WHERE ",
-            crate::project_visible_to_user_sql!(),
-            " ), matched AS NOT MATERIALIZED ( \
-                SELECT t.id, t.title, COALESCE(t.description, '') AS description, t.status, \
-                       t.status_id, t.priority, t.created_at, t.assigned_to, t.due_date, t.start_date, t.archived_at, \
-                       COALESCE(t.custom_fields, '{}'::jsonb) AS custom_fields, \
-                       v.id AS project_id, v.title AS project_name \
-                FROM tasks t JOIN visible v ON v.id = t.project_id \
-                WHERE ",
+            "SELECT t.id, t.title, COALESCE(t.description, '') AS description, t.status, \
+                    t.status_id, t.priority, t.created_at, t.assigned_to, t.due_date, t.start_date, t.archived_at, \
+                    COALESCE(t.custom_fields, '{}'::jsonb) AS custom_fields, \
+                    v.id AS project_id, v.title AS project_name \
+             FROM tasks t JOIN visible v ON v.id = t.project_id \
+             WHERE ",
+            $scope,
             $where,
             " ($2 = '' OR (CASE WHEN t.status::text IN ('todo', 'in_progress', 'completed') \
                                THEN t.status::text ELSE 'other' END) = ANY (string_to_array($2, ','))) \
-                  AND (NOT $4 OR t.due_date <= $3::timestamptz AT TIME ZONE 'UTC') \
-             ) \
-             SELECT jsonb_build_object( \
-                'total', (SELECT count(*) FROM matched), \
+                  AND (NOT $4 OR t.due_date <= $3::timestamptz AT TIME ZONE 'UTC')"
+        )
+    };
+}
+
+/// `total` and the requested page of the `$matched` CTE, as one JSON document.
+macro_rules! tasks_page_sql {
+    ($matched:literal) => {
+        concat!(
+            "SELECT jsonb_build_object( \
+                'total', (SELECT count(*) FROM ",
+            $matched,
+            "), \
                 'items', COALESCE((SELECT jsonb_agg(to_jsonb(r) - 'rn' ORDER BY r.rn) FROM ( \
                     SELECT pg.id, pg.title, pg.description, pg.status, pg.status_id, \
                            (SELECT name FROM project_task_statuses ps WHERE ps.id = pg.status_id) AS status_name, \
@@ -66,8 +67,40 @@ macro_rules! visible_tasks_sql {
                            pg.archived_at AT TIME ZONE 'UTC' AS archived_at, pg.custom_fields, \
                            pg.project_id, pg.project_name, \
                            row_number() OVER (ORDER BY pg.due_date ASC NULLS LAST, pg.id) AS rn \
-                    FROM (SELECT * FROM matched m ORDER BY m.due_date ASC NULLS LAST, m.id \
+                    FROM (SELECT * FROM ",
+            $matched,
+            " m ORDER BY m.due_date ASC NULLS LAST, m.id \
                           LIMIT $5 OFFSET $6) pg) r), '[]'::jsonb))"
+        )
+    };
+}
+
+/// The visible projects are collected once (`project_visible_to_user_sql!`, user `$1`) in a
+/// materialized CTE, then joined to the tasks. `total` and the page are planned separately
+/// (`NOT MATERIALIZED`), so the page stops at `LIMIT`.
+///
+/// Two plans of the same rows, and `CASE` only runs one: up to 500 visible projects,
+/// `few` reads the tasks of those projects alone (`idx_tasks_project_id`, or
+/// `idx_tasks_assignee_due` with an assignee); beyond it (an administrator), `matched` walks the
+/// tasks in due date order, cheaper when most of them are visible.
+macro_rules! visible_tasks_sql {
+    ($where:literal) => {
+        concat!(
+            "WITH visible AS MATERIALIZED ( \
+                SELECT p.id, p.title FROM projects p WHERE ",
+            crate::project_visible_to_user_sql!(),
+            " ), few AS NOT MATERIALIZED ( ",
+            matched_tasks_sql!(
+                "t.project_id = ANY(ARRAY(SELECT id FROM visible)) AND ",
+                $where
+            ),
+            " ), matched AS NOT MATERIALIZED ( ",
+            matched_tasks_sql!("", $where),
+            " ) SELECT CASE WHEN (SELECT count(*) FROM visible) <= 500 THEN (",
+            tasks_page_sql!("few"),
+            ") ELSE (",
+            tasks_page_sql!("matched"),
+            ") END"
         )
     };
 }

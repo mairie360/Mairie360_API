@@ -235,6 +235,12 @@ export const readHandlers = {
       'attestation 200': (r) => r.status === 200,
       'attestation is a PDF': (r) => r.status === 200 && String(r.headers['Content-Type']).startsWith('application/pdf'),
     }),
+  // MAIR-1433: the written reviews of the formation the Admin completed (empty until a write handler ran).
+  'GET /api/v1/formations/{formation_id}/reviews/': ({ request }) =>
+    check(request({ path: { formation_id: COMPLETED_FORMATION_ID } }), {
+      'reviews 200': (r) => r.status === 200,
+      'reviews are a list': (r) => r.status === 200 && Array.isArray(r.json('reviews')),
+    }),
   // MAIR-1150: the indicators over the whole volume seed.
   'GET /api/v1/admin/elearning/stats/': ({ request }) =>
     check(request(), {
@@ -301,6 +307,13 @@ export const writeHandlers = {
   'POST /api/v1/formations/{formation_id}/rating/': ({ request }) =>
     check(request({ path: { formation_id: COMPLETED_FORMATION_ID }, body: { rating: 5 } }), {
       'rating 200': (r) => r.status === 200,
+    }),
+
+  // MAIR-1433: the Admin publishes a written review of the formation they completed (an upsert).
+  'POST /api/v1/formations/{formation_id}/reviews/': ({ request }) =>
+    check(request({ path: { formation_id: COMPLETED_FORMATION_ID }, body: { rating: 5, comment: 'Formation claire et utile.' } }), {
+      'review 200': (r) => r.status === 200,
+      'review keeps its comment': (r) => r.status === 200 && r.json('comment') === 'Formation claire et utile.',
     }),
 
   // MAIR-1150: a reminder to the late user of the mandatory formation (one more row each time).

@@ -53,6 +53,16 @@ pub struct Registry {
 /// What owns a [`Registry`]: [`crate::socket::serve`] removes its connection from it at the end.
 pub trait HasRegistry: Send + Sync + 'static {
     fn registry(&self) -> &Registry;
+
+    /// Called when a connection is upgraded and at every ping that went out while it lives: a stream
+    /// that shows who is online (the chats, MAIR-1483) records it here. Nothing by default.
+    fn connection_alive<'a>(
+        &'a self,
+        _api_state: &'a mairie360_api_lib::state::AppState,
+        _user_id: u64,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + 'a>> {
+        Box::pin(async {})
+    }
 }
 
 impl HasRegistry for Registry {

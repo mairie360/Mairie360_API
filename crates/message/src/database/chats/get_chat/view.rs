@@ -352,6 +352,11 @@ impl ApiRequestDto for GetChatHeaderQueryView {
                  c.last_activity_at, \
                  last_message.content AS last_message, \
                  last_message.created_at AS last_message_at, \
+                 (SELECT string_agg(g.name, ', ' ORDER BY g.name, g.id) FROM group_members gm \
+                  INNER JOIN groups g ON g.id = gm.group_id \
+                  WHERE gm.user_id = CASE $2 \
+                      WHEN c.direct_user_low THEN c.direct_user_high \
+                      WHEN c.direct_user_high THEN c.direct_user_low END) AS contact_department, \
                  COALESCE(latest.updated_at, c.last_activity_at) AS latest_change_at, \
                  COALESCE(latest.id, 0) AS latest_change_id \
              FROM conversations c \

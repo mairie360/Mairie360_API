@@ -43,8 +43,11 @@ async fn mair_1406_the_api_sessions_run_without_jit() {
     assert!(!jit_is_on(format!("{url}?{SESSION_OPTIONS}")).await);
 }
 
-/// The setting comes from the URL, not from the test database: without it, JIT is on.
+/// The setting comes from the URL: a session that asks for JIT on gets it, whatever the server
+/// default is (the migration image turns JIT off for the database, MAIR-1477).
 #[actix_web::test]
-async fn mair_1406_a_session_without_the_options_keeps_the_server_default() {
-    assert!(jit_is_on(api_db_url().await).await);
+async fn mair_1406_the_session_options_of_the_url_decide_the_jit_setting() {
+    let url = api_db_url().await;
+    assert!(jit_is_on(format!("{url}?options[jit]=on")).await);
+    assert!(!jit_is_on(format!("{url}?{SESSION_OPTIONS}")).await);
 }

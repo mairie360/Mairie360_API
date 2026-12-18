@@ -152,6 +152,9 @@ pub async fn serve<S: HasRegistry + ?Sized>(
     revalidate.tick().await;
     let expired = expiry(credentials.expires_in);
     tokio::pin!(expired);
+    state
+        .connection_alive(&credentials.api_state, credentials.user_id)
+        .await;
     let mut last_pong = Instant::now();
 
     let cause = loop {
@@ -195,6 +198,9 @@ pub async fn serve<S: HasRegistry + ?Sized>(
                 if session.ping(b"").await.is_err() {
                     break CloseCause::ClientLeft;
                 }
+                state
+                    .connection_alive(&credentials.api_state, credentials.user_id)
+                    .await;
             }
             _ = revalidate.tick() => {
                 if !still_valid(&credentials.jwt, &credentials.api_state, credentials.user_id).await {

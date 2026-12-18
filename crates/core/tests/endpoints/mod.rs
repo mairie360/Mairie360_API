@@ -16,6 +16,7 @@ mod mair_1309_reserved_role_name;
 mod mair_1311_admin_target_reset;
 mod mair_1313_user_me_is_admin;
 mod mair_1418_atp_gaps;
+mod mair_1478_delete_referenced_group;
 mod mair_534_negative_cases;
 mod mair_584_admin_user_sessions;
 mod mair_696_email_change;

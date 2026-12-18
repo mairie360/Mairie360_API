@@ -98,6 +98,16 @@ operations:
     ownership: [learner]
     personal: [course_ratings.rating]
     note: "the caller rates a formation they completed (409 before)"
+  GET /api/v1/formations/{formation_id}/reviews/:
+    access: authenticated
+    ownership: [learner]
+    personal: [course_ratings.user_id, course_ratings.rating, course_ratings.comment, course_ratings.updated_at, users.first_name, users.last_name]
+    note: "the written reviews of a formation the caller is enrolled in, with the name of their author (403 otherwise)"
+  POST /api/v1/formations/{formation_id}/reviews/:
+    access: authenticated
+    ownership: [learner]
+    personal: [course_ratings.rating, course_ratings.comment]
+    note: "the caller publishes the written review of a formation they completed (409 before)"
   GET /api/v1/formations/{formation_id}/certificate/:
     access: authenticated
     ownership: [learner]

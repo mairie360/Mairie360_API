@@ -17,6 +17,7 @@ mod mair_1219_deleted_quotes;
 mod mair_1228_global_search;
 mod mair_1321_attachments;
 mod mair_1375_chat_list_last_message;
+mod mair_1483_presence;
 mod mair_534_before;
 mod mair_657_websocket;
 mod mair_680_session_keys;

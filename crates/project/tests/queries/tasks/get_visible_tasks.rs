@@ -352,3 +352,35 @@ async fn test_task_reads_use_an_index_on_tasks() {
     let projects = GetProjectsQueryView::new(owner, 100, 0);
     assert_tasks_read_through_an_index(&plan(&db, &projects).await, "GET /projects");
 }
+
+/// Beyond 500 visible projects the query walks the tasks by due date instead of
+/// reading them project by project. Both sides of the threshold answer the same page, and neither
+/// leaks another user's tasks.
+#[tokio::test]
+async fn mair_1478_visible_tasks_are_the_same_beyond_500_projects() {
+    let db = get_smart_db().await;
+    let owner = create_user("Owner", None).await;
+    let stranger = create_user("Stranger", None).await;
+    let hidden = project(&db, "Ailleurs", stranger).await;
+    task(&db, hidden, "Pas visible", Some(day(1)), Some(stranger)).await;
+    let first = project(&db, "Voirie", owner).await;
+    let later = task(&db, first, "Plus tard", Some(day(9)), Some(owner)).await;
+    let soon = task(&db, first, "Bientôt", Some(day(2)), Some(owner)).await;
+
+    for extra in [499, 1] {
+        fixtures_db()
+            .await
+            .execute(fixture(format!(
+                "INSERT INTO projects (title, owner_id) \
+                 SELECT 'Projet ' || n, {owner} FROM generate_series(1, {extra}) n"
+            )))
+            .await
+            .unwrap();
+        for filters in [TaskFilters::default(), assigned(owner)] {
+            let page = list(&db, owner, filters).await;
+            assert_eq!(ids(&page), vec![soon, later]);
+            assert_eq!(page.total, 2);
+            assert_eq!(page.items[0].project_name, "Voirie");
+        }
+    }
+}
