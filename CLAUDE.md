@@ -199,7 +199,8 @@ missed.
   builds the same ones). A new type: a variant of `NotificationType`, its constructor, its sentence
   and link, its e-mail template, the `CHECK` of the table in Database, and the BFF and front.
 - **E-mails** (MAIR-1397): the mailer of the module sends the `pending` notifications, one e-mail
-  each (template `notification-<type>`) or, with `email_frequency` `hourly` / `daily`, one digest
+  each (templates `notification-mention`, `notification-task-assigned`, `notification-event-invited`,
+  `notification-training-reminder`: the type names are hyphenated; `login_alert` is never e-mailed) or, with `email_frequency` `hourly` / `daily`, one digest
   (`notification-digest`) of those not consumed meanwhile; a refused e-mail is retried
   `MAX_ATTEMPTS` times, then left `failed`. It needs `APP_PUBLIC_URL` (base of the links, the front)
   and the Resend configuration; without them it does not start and says so. The templates must be

@@ -59,6 +59,9 @@ pub trait EmailSender: Send + Sync + 'static {
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
 }
 
+/// Longest wait for the answer of the e-mail service to one e-mail.
+const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 impl EmailSender for ResendMailer {
     fn send<'a>(
         &'a self,
@@ -66,10 +69,13 @@ impl EmailSender for ResendMailer {
         email: &'a NotificationEmail,
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
-            TemplateMailer::send(self, to, email)
-                .await
-                .map(|_| ())
-                .map_err(|e| e.to_string())
+            // The Resend client has no deadline of its own: without one a request that is accepted but
+            // never answered would hold the single mail worker until a restart. A timed-out e-mail may
+            // have been accepted, so it is recorded as a refused attempt like any other.
+            match tokio::time::timeout(SEND_TIMEOUT, TemplateMailer::send(self, to, email)).await {
+                Ok(sent) => sent.map(|_| ()).map_err(|e| e.to_string()),
+                Err(_) => Err("the e-mail service did not answer in time".to_string()),
+            }
         })
     }
 }

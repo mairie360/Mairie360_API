@@ -18,6 +18,6 @@ ON CONFLICT DO NOTHING;
 INSERT INTO notifications (recipient_id, type, actor_id, target, created_at)
 SELECT n, 'task_assigned', 1,
        jsonb_build_object('kind', 'task', 'id', k, 'project_id', 1, 'title', 'Perf task ' || k),
-       TIMESTAMPTZ '2026-12-01 00:00:00+00' + k * interval '1 hour'
+       now() - (61 - k) * interval '1 hour'
 FROM generate_series(500001, 502000) AS n CROSS JOIN generate_series(1, 60) AS k
 WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE recipient_id = n);

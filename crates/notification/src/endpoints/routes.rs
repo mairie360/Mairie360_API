@@ -199,13 +199,16 @@ async fn consume_where(
     hub: Option<&NotificationHub>,
     user_id: u64,
     query: ConsumeNotificationsQueryView,
+    announce_empty: bool,
 ) -> Result<i64, NotificationError> {
     let consumed = state
         .get_smart_db()
         .fetch_scalar::<i64, _>(&query)
         .await
         .map_err(|e| database_error("consume notifications", &e))?;
-    if consumed > 0 {
+    // A bulk clear that found nothing (the purge removed the last unread ones meanwhile) still tells the
+    // other tabs the current count; an unknown single id stays silent (it answers 404).
+    if consumed > 0 || announce_empty {
         if let Some(hub) = hub {
             hub.consumed(user_id).await;
         }
@@ -253,6 +256,7 @@ pub async fn consume(
         hub.as_ref().map(|hub| hub.get_ref()),
         user.id,
         query,
+        false,
     )
     .await?
     {
@@ -289,6 +293,7 @@ pub async fn consume_all(
         hub.as_ref().map(|hub| hub.get_ref()),
         user.id,
         ConsumeNotificationsQueryView::all(user.id),
+        true,
     )
     .await?;
     Ok(HttpResponse::NoContent().finish())
