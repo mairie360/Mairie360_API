@@ -23,6 +23,10 @@ pub const PONG_TIMEOUT: Duration = Duration::from_secs(45);
 pub const SESSION_ENDED: u16 = 4001;
 /// Close code: the same user opened one connection too many, this oldest one is evicted.
 pub const EVICTED: u16 = 4008;
+/// A write to the client (signal, ping, pong, close frame) that is not accepted within this time ends
+/// the connection with `1013`: a client that stops reading while its TCP connection stays open must
+/// not suspend the supervision (expiry, revalidation, pong timeout) nor keep its registry slot.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Signals buffered per connection: beyond, the socket is closed with `1013`.
 pub const SIGNAL_BUFFER: usize = 10;
 
@@ -70,7 +74,8 @@ pub enum CloseCause {
     TooBig,
     /// The client broke the WebSocket protocol: `1002`.
     ProtocolError,
-    /// The send buffer was full when a signal came: `1013`, the client reconnects and catches up.
+    /// The send buffer was full when a signal came, or the client took no frame for
+    /// [`WRITE_TIMEOUT`]: `1013`, the client reconnects and catches up.
     Overloaded,
 }
 
@@ -91,6 +96,27 @@ impl CloseCause {
             code,
             description: Some(description.to_string()),
         }
+    }
+}
+
+/// How a bounded write ended.
+enum Write {
+    Done,
+    /// The client is gone.
+    Gone,
+    /// The client did not take the frame within [`WRITE_TIMEOUT`].
+    Stalled,
+}
+
+/// Awaits one write to the client for at most [`WRITE_TIMEOUT`].
+async fn bounded<F>(write: F) -> Write
+where
+    F: std::future::Future<Output = Result<(), actix_ws::Closed>>,
+{
+    match tokio::time::timeout(WRITE_TIMEOUT, write).await {
+        Ok(Ok(())) => Write::Done,
+        Ok(Err(_)) => Write::Gone,
+        Err(_) => Write::Stalled,
     }
 }
 
@@ -172,14 +198,18 @@ pub async fn serve<S: HasRegistry + ?Sized>(
                 // function holds one through `connection`: the channel cannot close here.
                 let Some(Ok(frame)) = signal else { continue };
                 let text = String::from_utf8_lossy(&frame).into_owned();
-                if session.text(text).await.is_err() {
-                    break CloseCause::ClientLeft;
+                match bounded(session.text(text)).await {
+                    Write::Done => {}
+                    Write::Gone => break CloseCause::ClientLeft,
+                    Write::Stalled => break CloseCause::Overloaded,
                 }
             }
             message = messages.recv() => match message {
                 Some(Ok(Message::Ping(payload))) => {
-                    if session.pong(&payload).await.is_err() {
-                        break CloseCause::ClientLeft;
+                    match bounded(session.pong(&payload)).await {
+                        Write::Done => {}
+                        Write::Gone => break CloseCause::ClientLeft,
+                        Write::Stalled => break CloseCause::Overloaded,
                     }
                 }
                 Some(Ok(Message::Pong(_))) => last_pong = Instant::now(),
@@ -195,8 +225,10 @@ pub async fn serve<S: HasRegistry + ?Sized>(
                 if last_pong.elapsed() >= timings.pong_timeout {
                     break CloseCause::PongTimeout;
                 }
-                if session.ping(b"").await.is_err() {
-                    break CloseCause::ClientLeft;
+                match bounded(session.ping(b"")).await {
+                    Write::Done => {}
+                    Write::Gone => break CloseCause::ClientLeft,
+                    Write::Stalled => break CloseCause::Overloaded,
                 }
                 state
                     .connection_alive(&credentials.api_state, credentials.user_id)
@@ -215,7 +247,8 @@ pub async fn serve<S: HasRegistry + ?Sized>(
         .remove_connection(credentials.user_id, connection.id);
     tracing::debug!(user_id = credentials.user_id, cause = ?cause, "WebSocket closed");
     // The client may already be gone: closing a closed session is not an error worth reporting.
-    let _ = session.close(Some(cause.reason())).await;
+    // Bounded as well: a client that stopped reading would hold this task here.
+    let _ = bounded(session.close(Some(cause.reason()))).await;
     cause
 }
 
