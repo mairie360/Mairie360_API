@@ -706,6 +706,25 @@ async fn mair_1397_a_digest_is_not_cut_at_a_row_cap_and_leaves_nothing_for_the_n
 }
 
 #[actix_web::test]
+async fn mair_1397_a_pending_row_at_the_attempt_ceiling_is_failed_not_sent_again() {
+    let f = fixture().await;
+    let (agent, actor) = (f.user("Nina").await, f.user("Omar").await);
+    f.seed(&task(agent, actor)).await;
+    // The fifth refusal could not be recorded: the row is still pending, its backoff is over.
+    f.sql(&format!(
+        "UPDATE notifications SET email_attempts = {MAX_ATTEMPTS}, \
+         email_last_attempt_at = now() - interval '1 day' WHERE recipient_id = {agent}"
+    ))
+    .await;
+    let outbox = Arc::new(Outbox::default());
+
+    assert_eq!(send_due(&f.smart_db, &mailer(), outbox.as_ref()).await, 0);
+    assert!(outbox.sent.lock().unwrap().is_empty(), "no sixth attempt");
+    let rows = f.rows(agent).await;
+    assert_eq!(rows[0].2, "failed");
+}
+
+#[actix_web::test]
 async fn mair_1397_a_refused_e_mail_is_retried_then_left_failed() {
     let f = fixture().await;
     let (agent, actor) = (f.user("Nina").await, f.user("Omar").await);

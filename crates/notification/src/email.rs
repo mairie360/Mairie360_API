@@ -206,9 +206,9 @@ pub async fn send_due(
         // row is only claimed shortly before it is sent.
         loop {
             let claim = if digest {
-                ClaimEmailsQueryView::digest(1)
+                ClaimEmailsQueryView::digest(1, MAX_ATTEMPTS)
             } else {
-                ClaimEmailsQueryView::immediate(BATCH)
+                ClaimEmailsQueryView::immediate(BATCH, MAX_ATTEMPTS)
             };
             let claimed: Vec<QueuedEmail> = match smart_db.fetch_all(&claim).await {
                 Ok(claimed) if !claimed.is_empty() => claimed,

@@ -306,7 +306,8 @@ pub struct QueuedEmail {
 /// recipients (digest, every pending row of those recipients, no row cap) whose e-mail is due and that no other instance is sending:
 /// the `immediate` ones (the recipient's frequency, `NULL` = immediate), or every pending one of a
 /// recipient on a digest whose oldest pending notification waited the digest's period (1 hour or
-/// 1 day). A claim counts one attempt and holds the row for `attempts` minutes (a lease, so that
+/// 1 day). A pending row that already used `max_attempts` attempts (the last outcome could not be
+/// recorded) is left `failed` instead of being claimed. A claim counts one attempt and holds the row for `attempts` minutes (a lease, so that
 /// another instance does not send it meanwhile, and the backoff of the retries).
 #[derive(Debug, Deserialize)]
 pub struct ClaimEmailsQueryView {
@@ -316,29 +317,40 @@ pub struct ClaimEmailsQueryView {
 
 impl ClaimEmailsQueryView {
     #[must_use]
-    pub fn immediate(limit: u32) -> Self {
+    pub fn immediate(limit: u32, max_attempts: i32) -> Self {
         Self {
             digest: false,
-            params: vec![QueryParam::I64(i64::from(limit)), QueryParam::Bool(false)],
+            params: vec![
+                QueryParam::I64(i64::from(limit)),
+                QueryParam::Bool(false),
+                QueryParam::I32(max_attempts),
+            ],
         }
     }
 
     /// Every pending notification of at most `limit` recipients whose digest is due.
     #[must_use]
-    pub fn digest(limit: u32) -> Self {
+    pub fn digest(limit: u32, max_attempts: i32) -> Self {
         Self {
             digest: true,
-            params: vec![QueryParam::I64(i64::from(limit)), QueryParam::Bool(true)],
+            params: vec![
+                QueryParam::I64(i64::from(limit)),
+                QueryParam::Bool(true),
+                QueryParam::I32(max_attempts),
+            ],
         }
     }
 }
 
 impl ApiRequestDto for ClaimEmailsQueryView {
     fn query_sql(&self) -> &'static str {
-        "WITH digest_recipients AS ( \
+        "WITH exhausted AS ( \
+           UPDATE notifications SET email_status = 'failed' \
+           WHERE email_status = 'pending' AND email_attempts >= $3 RETURNING id \
+         ), digest_recipients AS ( \
            SELECT q.recipient_id FROM notifications q \
            JOIN user_notification_settings s ON s.user_id = q.recipient_id \
-           WHERE $2 AND q.email_status = 'pending' AND s.email_frequency IN ('hourly', 'daily') \
+           WHERE $2 AND q.email_status = 'pending' AND q.email_attempts < $3 AND s.email_frequency IN ('hourly', 'daily') \
            GROUP BY q.recipient_id, s.email_frequency \
            HAVING min(q.created_at) <= now() - CASE s.email_frequency \
                     WHEN 'hourly' THEN interval '1 hour' ELSE interval '1 day' END \
@@ -348,7 +360,7 @@ impl ApiRequestDto for ClaimEmailsQueryView {
          ), due AS ( \
            SELECT q.id FROM notifications q \
            LEFT JOIN user_notification_settings s ON s.user_id = q.recipient_id \
-           WHERE q.email_status = 'pending' \
+           WHERE q.email_status = 'pending' AND q.email_attempts < $3 \
              AND CASE WHEN $2 THEN q.recipient_id IN (SELECT recipient_id FROM digest_recipients) \
                       ELSE coalesce(s.email_frequency, 'immediate') = 'immediate' \
                            AND (q.email_last_attempt_at IS NULL \
