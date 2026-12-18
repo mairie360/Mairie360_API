@@ -411,7 +411,7 @@ tokens with the lib's test key pair (`tests/session_tokens/`).
 - Every stack, the dev one included, takes its secrets from the shell: the `*_test.sh` scripts source
   `test_secrets.sh`, which generates per run a fresh key pair (the private key goes to the `auth` service alone),
   a `TOTP_ENCRYPTION_KEY` and an `INTERNAL_API_TOKEN` (both given to the two services), and signs the runners'
-  tokens (`sign_jwt <sub> <role> <ttl> [key]`, `sign_jwt_file` for k6, whose WebCrypto cannot sign Ed25519). For
+  tokens (`sign_jwt <sub> <role> <ttl> [key]`, `sign_jwt_file` for k6, whose WebCrypto cannot sign Ed25519: one Node process signs the whole file, MAIR-1489, so `node` is needed beside `openssl`). For
   the dev stack, `source ./test_secrets.sh` before `docker compose up --watch`. Nothing is committed: run the
   scripts rather than `docker compose up` on the test files.
 
