@@ -276,4 +276,60 @@ mod tests {
         assert_eq!(timings.pong_timeout, PONG_TIMEOUT);
         assert_eq!(timings.revalidate_interval, REVALIDATE_INTERVAL);
     }
+
+    /// The sample nonce of RFC 6455 section 1.3, a public constant (not a credential).
+    const HANDSHAKE_NONCE: &str = "dGhlIHNhbXBsZSBub25jZQ==";
+
+    /// A real [`Session`] whose response body nobody polls: what a client that stops reading looks
+    /// like to the server. The returned response must stay alive, or the session reads as closed.
+    async fn unread_session() -> (Session, HttpResponse) {
+        use actix_web::FromRequest as _;
+        let (req, mut raw) = actix_web::test::TestRequest::get()
+            .insert_header(("connection", "upgrade"))
+            .insert_header(("upgrade", "websocket"))
+            .insert_header(("sec-websocket-version", "13"))
+            .insert_header((actix_web::http::header::SEC_WEBSOCKET_KEY, HANDSHAKE_NONCE))
+            .to_http_parts();
+        let payload = web::Payload::from_request(&req, &mut raw)
+            .await
+            .expect("payload");
+        let (response, session, _messages) = actix_ws::handle(&req, payload).expect("handshake");
+        (session, response)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_write_that_completes_is_done_and_a_closed_session_is_gone() {
+        assert!(matches!(bounded(async { Ok(()) }).await, Write::Done));
+        assert!(matches!(
+            bounded(async { Err(actix_ws::Closed) }).await,
+            Write::Gone
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_write_the_client_never_takes_ends_stalled_after_the_deadline() {
+        let started = Instant::now();
+        assert!(matches!(
+            bounded(std::future::pending::<Result<(), actix_ws::Closed>>()).await,
+            Write::Stalled
+        ));
+        assert!(started.elapsed() >= WRITE_TIMEOUT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_stops_reading_stalls_the_writes_instead_of_blocking_them_forever() {
+        let (mut session, _response) = unread_session().await;
+        let started = Instant::now();
+        let mut written = 0;
+        let outcome = loop {
+            match bounded(session.text("signal")).await {
+                Write::Done => written += 1,
+                other => break other,
+            }
+            assert!(written < 10_000, "the write never stalled");
+        };
+        assert!(matches!(outcome, Write::Stalled), "the body is never read");
+        assert!(written > 0, "the first frames fit in the channel");
+        assert!(started.elapsed() >= WRITE_TIMEOUT);
+    }
 }
