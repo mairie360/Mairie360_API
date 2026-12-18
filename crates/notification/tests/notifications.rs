@@ -675,6 +675,37 @@ async fn mair_1397_a_digest_groups_the_notifications_left_and_e_mails_off_sends_
 }
 
 #[actix_web::test]
+async fn mair_1397_a_digest_is_not_cut_at_a_row_cap_and_leaves_nothing_for_the_next_round() {
+    let f = fixture().await;
+    let (agent, actor) = (f.user("Nina").await, f.user("Omar").await);
+    f.settings(agent, "email_frequency = 'daily'").await;
+    f.seed(&task(agent, actor)).await;
+    // 1 001 pending notifications, all past the daily period.
+    f.sql(&format!(
+        "INSERT INTO notifications (recipient_id, type, actor_id, target, email_status) \
+         SELECT recipient_id, type, actor_id, target, email_status \
+         FROM notifications, generate_series(1, 1000) WHERE recipient_id = {agent}; \
+         UPDATE notifications SET created_at = now() - interval '25 hours' WHERE recipient_id = {agent}"
+    ))
+    .await;
+    let outbox = Arc::new(Outbox::default());
+
+    assert_eq!(
+        send_due(&f.smart_db, &mailer(), outbox.as_ref()).await,
+        1,
+        "one digest for the recipient, whatever the number of rows"
+    );
+    let sent = outbox.sent.lock().unwrap().clone();
+    assert_eq!(sent[0].1.variables["COUNT"], json!(1001));
+    assert!(f.rows(agent).await.iter().all(|row| row.2 == "sent"));
+    assert_eq!(
+        send_due(&f.smart_db, &mailer(), outbox.as_ref()).await,
+        0,
+        "no second digest for the rows a cap would have left"
+    );
+}
+
+#[actix_web::test]
 async fn mair_1397_a_refused_e_mail_is_retried_then_left_failed() {
     let f = fixture().await;
     let (agent, actor) = (f.user("Nina").await, f.user("Omar").await);
