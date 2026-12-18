@@ -17,7 +17,7 @@ calendar_api = { path = "crates/calendar" }
 core_api = { path = "crates/core" }
 documents = { path = "crates/documents" }
 elearning_api = { path = "crates/elearning" }
-mairie360_api_lib = { version = "7.4.0", features = ["otel", "tracing-actix"] }
+mairie360_api_lib = { version = "7.4.1", features = ["otel", "tracing-actix"] }
 message_api = { path = "crates/message" }
 notification = { path = "crates/notification" }
 percent-encoding = "2.3"
@@ -34,7 +34,7 @@ utoipa-swagger-ui = { version = "10", features = ["actix-web"] }
 async-trait = "0.1.89"
 # Captures the request log of actix's `Logger` in the request_log tests (MAIR-290).
 log = "0.4"
-mairie360_api_lib = { version = "7.4.0", features = ["test-utils"] }
+mairie360_api_lib = { version = "7.4.1", features = ["test-utils"] }
 jsonwebtoken = "12"
 url = "2.5"
 # Publishes a bundle of document templates to a fake bucket (`tests/mair_1275_templates_bucket.rs`),
