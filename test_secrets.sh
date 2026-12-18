@@ -76,7 +76,9 @@ sign_jwt() {
 sign_jwt_file() {
     local file="$1" role="$2" ttl="$3"
     shift 3
-    JWT_KID="$JWT_KID" node -e '
+    # The key reaches this node process only (a prefix assignment: it is not exported, the template keeps
+    # it out of the environment of the services).
+    JWT_KID="$JWT_KID" JWT_PRIVATE_KEY="$JWT_PRIVATE_KEY" node -e '
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const [file, role, ttl, ...subs] = process.argv.slice(1);
