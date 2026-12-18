@@ -13,15 +13,17 @@ use awc::ws::{CloseCode, Codec, Frame, Message};
 use awc::BoxedSocket;
 use futures_util::{SinkExt, StreamExt};
 use mairie360_api_lib::security::{AuthenticatedUser, JwtMiddleware};
+use mairie360_api_lib::test_setup::redis_setup::start_redis_container;
 use message_api::endpoints::v1::ws::endpoint::{
     serve, CloseCause, Credentials, Timings, EVICTED, SESSION_ENDED,
 };
 use message_api::realtime::event_manager::start_internal_event_listener;
+use message_api::realtime::presence;
 use message_api::realtime::state::{AppState as RealtimeState, MAX_CONNECTIONS_PER_USER};
 use serde_json::{json, Value};
 
 use super::harness::{core_claims, now, sign_like_core, states, token};
-use crate::common::{get_fixture_db, get_smart_db, plain_user};
+use crate::common::{get_fixture_db, get_smart_db, message_db_url, plain_user};
 
 type Ws = Framed<BoxedSocket, Codec>;
 
@@ -69,6 +71,14 @@ async fn fast_websocket(
 /// running, as in production without the Redis relay.
 async fn server() -> (actix_test::TestServer, web::Data<RealtimeState>) {
     let (state, sse) = states().await;
+    server_with(state, sse).await
+}
+
+/// [`server`] over the given states, e.g. with a Redis that answers.
+async fn server_with(
+    state: web::Data<mairie360_api_lib::state::AppState>,
+    sse: web::Data<RealtimeState>,
+) -> (actix_test::TestServer, web::Data<RealtimeState>) {
     actix_web::rt::spawn(start_internal_event_listener(
         sse.clone().into_inner(),
         get_smart_db().await,
@@ -572,5 +582,32 @@ impl mairie360_api_lib::database::db_interface::ApiRequestDto for ArchiveUser {
 
     fn query_params(&self) -> &[mairie360_api_lib::database::db_interface::QueryParam] {
         &self.params
+    }
+}
+
+/// The open socket itself shares the presence of the agent with the other replicas.
+#[actix_web::test]
+async fn mair_1483_an_open_socket_records_the_agent_as_online_in_redis() {
+    let (_container, redis) = start_redis_container().await;
+    let (_, sse) = states().await;
+    let state = web::Data::new(
+        mairie360_api_lib::state::AppState::new(redis.url.clone(), message_db_url().await).await,
+    );
+    let (srv, _sse) = server_with(state.clone(), sse).await;
+    let db = get_fixture_db().await;
+    let user = plain_user(&db).await;
+    // Read through another replica's eyes: a registry that holds no connection.
+    let (bus, _) = tokio::sync::broadcast::channel(1);
+    let elsewhere = RealtimeState::new(bus, None);
+    assert!(!presence::is_online(Some(&elsewhere), &state, user).await);
+
+    let _socket = connect(&srv, user).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !presence::is_online(Some(&elsewhere), &state, user).await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the connected agent is not recorded"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
