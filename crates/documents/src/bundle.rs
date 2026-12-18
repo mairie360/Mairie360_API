@@ -16,6 +16,11 @@ pub const MAX_BUNDLE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_EXTRACTED_BYTES: u64 = 96 * 1024 * 1024;
 /// Most files a bundle may hold.
 pub const MAX_FILES: usize = 2_000;
+/// Most entries an archive may hold, directories and ignored files included.
+const MAX_ENTRIES: usize = 4 * MAX_FILES;
+/// Room for the tar framing (headers, padding, extended headers) on top of the file contents:
+/// [`MAX_EXTRACTED_BYTES`] bounds the contents alone.
+const MAX_FRAMING_BYTES: u64 = 4 * 1024 * (MAX_ENTRIES as u64);
 
 /// The only bundle format this API reads (`format` of `manifest.json`).
 pub const BUNDLE_FORMAT: u32 = 1;
@@ -105,14 +110,19 @@ impl Bundle {
     /// On an unreadable archive, an unsafe entry, a bundle over the limits, or a bad manifest.
     pub fn from_tar_gz(archive: &[u8]) -> Result<Self, BundleError> {
         let decoder = flate2::read::GzDecoder::new(archive);
-        // One byte over the limit tells a bundle exactly at it from one over it.
-        let mut tar = tar::Archive::new(decoder.take(MAX_EXTRACTED_BYTES + 1));
+        // The contents are bounded below, entry by entry; this bounds what the decoder may
+        // produce in all, framing included. One byte over the limit tells a bundle exactly at
+        // it from one over it.
+        let mut tar = tar::Archive::new(decoder.take(MAX_EXTRACTED_BYTES + MAX_FRAMING_BYTES + 1));
         let mut files = BTreeMap::new();
         let mut total: u64 = 0;
         let entries = tar
             .entries()
             .map_err(|e| BundleError::Archive(e.to_string()))?;
-        for entry in entries {
+        for (index, entry) in entries.enumerate() {
+            if index >= MAX_ENTRIES {
+                return Err(BundleError::TooLarge);
+            }
             let mut entry = entry.map_err(|e| BundleError::Archive(e.to_string()))?;
             let kind = entry.header().entry_type();
             let raw_path = entry
@@ -127,15 +137,20 @@ impl Bundle {
                 return Err(BundleError::UnsafeEntry(shown));
             }
             let path = normalize(&raw_path).ok_or(BundleError::UnsafeEntry(shown))?;
+            // Ignored files spend the content budget too, but only the kept ones count as files.
             total = total.saturating_add(entry.size());
-            if total > MAX_EXTRACTED_BYTES || files.len() >= MAX_FILES {
+            if total > MAX_EXTRACTED_BYTES {
+                return Err(BundleError::TooLarge);
+            }
+            let keep = kept(&path);
+            if keep && !files.contains_key(&path) && files.len() >= MAX_FILES {
                 return Err(BundleError::TooLarge);
             }
             let mut content = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
             entry
                 .read_to_end(&mut content)
                 .map_err(|e| BundleError::Archive(e.to_string()))?;
-            if kept(&path) {
+            if keep {
                 files.insert(path, Bytes::new(content));
             }
         }
@@ -174,9 +189,25 @@ impl Bundle {
                 if !kind.is_file() || !(kept(&name) || name == "manifest.json") {
                     continue;
                 }
-                let content = std::fs::read(&path).map_err(|e| BundleError::Io(e.to_string()))?;
+                if files.len() >= MAX_FILES {
+                    return Err(BundleError::TooLarge);
+                }
+                // Never more than the remaining budget plus one byte is read, even when the
+                // file grows after its size was looked at.
+                let remaining = MAX_EXTRACTED_BYTES.saturating_sub(total);
+                let size = entry
+                    .metadata()
+                    .map_err(|e| BundleError::Io(e.to_string()))?
+                    .len();
+                if size > remaining {
+                    return Err(BundleError::TooLarge);
+                }
+                let mut content = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+                std::fs::File::open(&path)
+                    .and_then(|file| file.take(remaining + 1).read_to_end(&mut content))
+                    .map_err(|e| BundleError::Io(e.to_string()))?;
                 total = total.saturating_add(content.len() as u64);
-                if total > MAX_EXTRACTED_BYTES || files.len() >= MAX_FILES {
+                if total > MAX_EXTRACTED_BYTES {
                     return Err(BundleError::TooLarge);
                 }
                 files.insert(name, Bytes::new(content));
@@ -390,6 +421,44 @@ mod tests {
         assert_eq!(bundle.commit(), Some("abc"));
         assert_eq!(bundle.documents(), vec!["a".to_string()]);
         assert!(bundle.file("README.md").is_none());
+    }
+
+    #[test]
+    fn ignored_entries_do_not_count_as_files() {
+        let names: Vec<String> = (1..MAX_FILES).map(|i| format!("assets/f{i}.txt")).collect();
+        let mut entries: Vec<(&str, &[u8])> = vec![("manifest.json", MANIFEST)];
+        entries.extend(names.iter().map(|n| (n.as_str(), &b"x"[..])));
+        entries.push(("README.md", b"ignored"));
+        let bundle = Bundle::from_tar_gz(&tar_gz(&entries)).unwrap();
+        assert_eq!(bundle.files().len(), MAX_FILES);
+        // One more kept file is one too many.
+        entries.push(("assets/one-more.txt", b"x"));
+        assert!(matches!(
+            Bundle::from_tar_gz(&tar_gz(&entries)),
+            Err(BundleError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn contents_up_to_the_limit_are_read_whatever_the_framing() {
+        // The tar headers and padding come on top of the contents: a bundle whose contents
+        // are exactly at the limit is still read whole.
+        let asset = vec![0u8; usize::try_from(MAX_EXTRACTED_BYTES).unwrap() - MANIFEST.len()];
+        let archive = tar_gz(&[("manifest.json", MANIFEST), ("assets/big.bin", &asset)]);
+        let bundle = Bundle::from_tar_gz(&archive).unwrap();
+        assert_eq!(
+            bundle.file("assets/big.bin").map(|b| b.len()),
+            Some(asset.len())
+        );
+        let over = tar_gz(&[
+            ("manifest.json", MANIFEST),
+            ("assets/big.bin", &asset),
+            ("assets/x", b"x"),
+        ]);
+        assert!(matches!(
+            Bundle::from_tar_gz(&over),
+            Err(BundleError::TooLarge)
+        ));
     }
 
     #[test]

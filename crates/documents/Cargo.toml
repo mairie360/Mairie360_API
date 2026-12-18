@@ -12,6 +12,8 @@ publish = false
 # Async trait of the template sources (faked in tests).
 async-trait = "0.1.89"
 flate2 = "1"
+# Bounded read of the bundle streamed from the bucket.
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # Checks the data of a render against the `schema.json` of its template. No remote `$ref`
 # resolution: the schemas are self-contained.
 jsonschema = { version = "0.66", default-features = false }

@@ -487,3 +487,21 @@ fn a_directory_reads_like_a_bundle() {
     assert_eq!(bundle.documents(), vec!["a".to_string()]);
     assert_eq!(bundle.files().len(), 2);
 }
+
+#[test]
+fn a_directory_file_over_the_budget_is_refused_without_being_read() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("documents-bundle-large-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    // A sparse file: refused on its size, before any of it is read.
+    std::fs::File::create(dir.join("assets/huge.bin"))
+        .unwrap()
+        .set_len(documents::bundle::MAX_EXTRACTED_BYTES + 1)
+        .unwrap();
+    let result = Bundle::from_dir(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(matches!(
+        result,
+        Err(documents::bundle::BundleError::TooLarge)
+    ));
+}

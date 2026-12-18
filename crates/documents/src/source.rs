@@ -210,37 +210,80 @@ impl TemplateSource for S3TemplateSource {
     }
 
     async fn fetch(&self) -> Result<Option<Fetched>, SourceError> {
-        // The size is checked first: the client reads a whole answer in memory.
+        // HEAD first: a bundle announced over the limit is not downloaded at all.
         let Some(etag) = self.etag().await? else {
             return Ok(None);
         };
-        let response = self
-            .bucket
-            .get_object(&self.object)
-            .await
-            .map_err(|e| unavailable(&e))?;
-        match response.status_code() {
+        // Streamed, and bounded while reading: the object may have been replaced by a larger
+        // one since the HEAD. The ETag is the HEAD's; a bundle replaced in between is read
+        // again at the next refresh, its ETag having changed.
+        let mut stream = match self.bucket.get_object_stream(&self.object).await {
+            Ok(stream) => stream,
+            Err(S3Error::HttpFailWithBody(404, _)) => return Ok(None),
+            Err(error) => return Err(unavailable(&error)),
+        };
+        match stream.status_code {
             200 => {}
             404 => return Ok(None),
             status => return Err(SourceError::Unavailable(format!("GET answered {status}"))),
         }
-        let etag = response
-            .headers()
-            .get("etag")
-            .cloned()
-            .or(Some(etag).filter(|e| !e.is_empty()));
-        let bytes = response.to_vec();
-        if bytes.len() as u64 > MAX_BUNDLE_BYTES {
+        let bytes = read_bounded(&mut stream, MAX_BUNDLE_BYTES).await?;
+        Ok(Some(Fetched {
+            etag: Some(etag).filter(|e| !e.is_empty()),
+            bytes,
+        }))
+    }
+}
+
+/// The body of `stream`, refused as soon as it goes over `limit` bytes.
+async fn read_bounded<S, B, E>(stream: &mut S, limit: u64) -> Result<Vec<u8>, SourceError>
+where
+    S: futures_util::Stream<Item = Result<B, E>> + Unpin,
+    B: AsRef<[u8]>,
+{
+    use futures_util::StreamExt;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| SourceError::Unavailable("GET body failed".to_string()))?;
+        if (bytes.len() + chunk.as_ref().len()) as u64 > limit {
             return Err(SourceError::TooLarge);
         }
-        Ok(Some(Fetched { etag, bytes }))
+        bytes.extend_from_slice(chunk.as_ref());
     }
+    Ok(bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    fn chunks(sizes: &[usize]) -> impl futures_util::Stream<Item = Result<Vec<u8>, ()>> + Unpin {
+        futures_util::stream::iter(sizes.iter().map(|n| Ok(vec![7u8; *n])).collect::<Vec<_>>())
+    }
+
+    #[tokio::test]
+    async fn a_body_within_the_limit_is_read_whole() {
+        let bytes = read_bounded(&mut chunks(&[3, 4, 3]), 10).await;
+        assert_eq!(bytes.map(|b| b.len()), Ok(10));
+    }
+
+    #[tokio::test]
+    async fn a_body_over_the_limit_is_refused_while_reading() {
+        assert_eq!(
+            read_bounded(&mut chunks(&[6, 5, 1_000_000]), 10).await,
+            Err(SourceError::TooLarge)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_body_is_unavailable() {
+        let mut failing = futures_util::stream::iter(vec![Ok(vec![1u8]), Err(())]);
+        assert!(matches!(
+            read_bounded(&mut failing, 10).await,
+            Err(SourceError::Unavailable(_))
+        ));
+    }
 
     fn lookup(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let vars: HashMap<String, String> = vars
