@@ -41,3 +41,6 @@ cicd-repo/
 /gdpr-report/
 # GDPR usage simulation run (gdpr_simulation_test.sh, MAIR-497): raw logs, never committed.
 /gdpr-simulation/
+
+# Bundle of document templates built by integration_test.sh for its fake bucket (MAIR-1275).
+/.templates-bundle/

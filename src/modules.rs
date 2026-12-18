@@ -4,7 +4,10 @@
 //! the state of the server. A module still receives its state explicitly, so its scopes do not
 //! depend on what the application registers.
 
+use std::sync::Arc;
+
 use actix_web::web;
+use documents::DocumentEngine;
 use mairie360_api_lib::state::AppState;
 
 /// The state of every module, built once at startup and shared by the workers.
@@ -24,15 +27,21 @@ pub struct ModuleStates {
 }
 
 impl ModuleStates {
-    /// Every module on the state of the server (`DB_USER` / `DB_PASSWORD`).
+    /// Every module on the state of the server (`DB_USER` / `DB_PASSWORD`), rendering its PDF
+    /// documents with `documents`.
     ///
     /// # Panics
     ///
     /// When the S3 configuration of the attachments is missing: the API refuses to start.
     #[must_use]
-    pub fn from_state(state: &web::Data<AppState>, redis_url: &str) -> Self {
+    pub fn from_state(
+        state: &web::Data<AppState>,
+        redis_url: &str,
+        documents: Arc<DocumentEngine>,
+    ) -> Self {
         let elearning = elearning_api::ElearningModule::from_env(state.clone())
-            .unwrap_or_else(|error| panic!("S3 file storage of the ELearning module: {error}"));
+            .unwrap_or_else(|error| panic!("S3 file storage of the ELearning module: {error}"))
+            .with_documents(documents);
         // One bucket for the course files and the attachments of the messages.
         let storage = elearning.storage.clone();
         Self {

@@ -14,6 +14,8 @@ notification = { path = "../notification" }
 actix-web = "4"
 async-trait = "0.1.89"
 chrono = { version = "0.4", features = ["serde"] }
+# PDF documents rendered from the templates of mairie360/Templates (MAIR-1276).
+documents = { path = "../documents" }
 futures-util = "0.3"
 # Object keys of the uploads.
 uuid = { version = "1", features = ["v4"] }
@@ -23,11 +25,8 @@ object_storage = { path = "../storage" }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"
 serde_path_to_error = "0.1"
-# Unicode certificates: the embedded DejaVu Sans is read and subset to the glyphs used.
-subsetter = { version = "=0.2.6", default-features = false }
 tokio = { version = "1.46.0", features = ["full"] }
 tracing = "0.1.44"
-ttf-parser = { version = "=0.25.1", default-features = false, features = ["std"] }
 # Parses the URL of a link content.
 url = "2.5"
 utoipa = { version = "6", features = ["actix_extras", "yaml"] }
