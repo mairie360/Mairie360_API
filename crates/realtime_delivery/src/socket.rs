@@ -218,3 +218,29 @@ pub async fn serve<S: HasRegistry + ?Sized>(
     let _ = session.close(Some(cause.reason())).await;
     cause
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_cause_has_the_close_code_of_the_contract() {
+        let code = |cause: CloseCause| u16::from(cause.reason().code);
+        assert_eq!(code(CloseCause::ClientLeft), 1000);
+        assert_eq!(code(CloseCause::PongTimeout), 1001);
+        assert_eq!(code(CloseCause::ProtocolError), 1002);
+        assert_eq!(code(CloseCause::DataFrame), 1003);
+        assert_eq!(code(CloseCause::TooBig), 1009);
+        assert_eq!(code(CloseCause::Overloaded), 1013);
+        assert_eq!(code(CloseCause::SessionEnded), SESSION_ENDED);
+        assert_eq!(code(CloseCause::Evicted), EVICTED);
+    }
+
+    #[test]
+    fn the_production_timings_are_the_documented_ones() {
+        let timings = Timings::default();
+        assert_eq!(timings.ping_interval, PING_INTERVAL);
+        assert_eq!(timings.pong_timeout, PONG_TIMEOUT);
+        assert_eq!(timings.revalidate_interval, REVALIDATE_INTERVAL);
+    }
+}

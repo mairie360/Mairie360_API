@@ -49,4 +49,11 @@ mod tests {
         let left = time_left(Some(usize::try_from(in_an_hour).unwrap())).unwrap();
         assert!(left > Duration::from_secs(3590) && left <= Duration::from_secs(3600));
     }
+
+    #[tokio::test]
+    async fn expiry_returns_once_the_time_left_has_passed_and_never_without_one() {
+        expiry(Some(Duration::ZERO)).await;
+        let never = tokio::time::timeout(Duration::from_millis(30), expiry(None)).await;
+        assert!(never.is_err());
+    }
 }

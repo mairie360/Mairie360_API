@@ -159,3 +159,73 @@ impl Registry {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn channel() -> (
+        SignalSender,
+        tokio::sync::mpsc::Receiver<Result<actix_web::web::Bytes, String>>,
+    ) {
+        tokio::sync::mpsc::channel(2)
+    }
+
+    #[test]
+    fn a_registered_connection_receives_the_frames_of_its_user_only() {
+        let registry = Registry::new();
+        let (sender, mut frames) = channel();
+        let id = registry.register_connection(7, sender);
+        assert_eq!(registry.connections_of(7).len(), 1);
+        assert!(registry.connections_of(8).is_empty());
+
+        assert_eq!(registry.deliver(7, "{}"), vec![(id, Delivery::Queued)]);
+        assert!(registry.deliver(8, "{}").is_empty());
+        assert_eq!(frames.try_recv().unwrap().unwrap().as_ref(), b"{}");
+    }
+
+    #[test]
+    fn a_full_buffer_overflows_the_connection_and_a_closed_one_is_removed() {
+        let registry = Registry::new();
+        let (sender, frames) = channel();
+        let connection = registry.register(1, sender);
+        assert_eq!(registry.deliver(1, "a")[0].1, Delivery::Queued);
+        assert_eq!(registry.deliver(1, "b")[0].1, Delivery::Queued);
+        assert_eq!(registry.deliver(1, "c")[0].1, Delivery::Overflowed);
+        assert!(connection.overflowed.load(Ordering::Acquire));
+
+        drop(frames);
+        assert_eq!(registry.deliver(1, "d")[0].1, Delivery::Removed);
+        assert!(registry.connections_of(1).is_empty());
+    }
+
+    #[test]
+    fn the_oldest_connection_is_evicted_beyond_the_limit() {
+        let registry = Registry::new();
+        let first = {
+            let (sender, _frames) = channel();
+            registry.register(3, sender)
+        };
+        for _ in 0..MAX_CONNECTIONS_PER_USER {
+            let (sender, _frames) = channel();
+            registry.register(3, sender);
+        }
+        let connections = registry.connections_of(3);
+        assert_eq!(connections.len(), MAX_CONNECTIONS_PER_USER);
+        assert!(connections.iter().all(|(id, _)| *id != first.id));
+    }
+
+    #[test]
+    fn the_entry_of_a_user_goes_with_its_last_connection() {
+        let registry = Registry::new();
+        let (a, _fa) = channel();
+        let (b, _fb) = channel();
+        let first = registry.register_connection(5, a);
+        let second = registry.register_connection(5, b);
+        registry.remove_connection(5, first);
+        assert_eq!(registry.connections_of(5).len(), 1);
+        registry.remove_connection(5, second);
+        assert!(registry.online_agents.get(&5).is_none());
+        assert!(std::ptr::eq(registry.registry(), &registry));
+    }
+}

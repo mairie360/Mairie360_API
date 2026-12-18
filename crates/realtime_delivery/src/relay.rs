@@ -205,3 +205,58 @@ fn forward<T: DeserializeOwned>(payload: &[u8], bus: &broadcast::Sender<T>) {
         ),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+    struct Event {
+        user: u64,
+    }
+
+    #[test]
+    fn the_channel_is_named_after_the_role_of_the_redis_url() {
+        let name = channel_name("redis://notification:secret@localhost:6379", "events");
+        assert!(name.ends_with("events"), "{name}");
+    }
+
+    #[test]
+    fn an_unparsable_url_gives_no_relay_and_a_valid_one_names_its_channel() {
+        assert!(RedisRelay::<Event>::with_channel("not a url", "c").is_none());
+        let relay = RedisRelay::<Event>::with_channel("redis://127.0.0.1:1", "c").unwrap();
+        assert_eq!(relay.channel(), "c");
+        assert!(!relay.is_subscribed());
+        assert!(RedisRelay::<Event>::new("redis://127.0.0.1:1", "x").is_some());
+    }
+
+    #[tokio::test]
+    async fn publishing_without_redis_reports_false() {
+        let relay = RedisRelay::<Event>::with_channel("redis://127.0.0.1:1", "c").unwrap();
+        assert!(!relay.publish(&Event { user: 1 }).await);
+    }
+
+    #[test]
+    fn forward_pushes_events_and_skips_probes_and_malformed_payloads() {
+        let (bus, mut events) = broadcast::channel::<Event>(4);
+        forward(b"probe", &bus);
+        forward(b"not json", &bus);
+        assert!(events.try_recv().is_err());
+        forward(br#"{"user":9}"#, &bus);
+        assert_eq!(events.try_recv().unwrap(), Event { user: 9 });
+        // No receiver is not an error.
+        drop(events);
+        forward(br#"{"user":9}"#, &bus);
+    }
+
+    #[tokio::test]
+    async fn the_subscription_loop_retries_while_redis_is_unreachable() {
+        let relay = RedisRelay::<Event>::with_channel("redis://127.0.0.1:1", "c").unwrap();
+        let (bus, _events) = broadcast::channel::<Event>(4);
+        let looping = tokio::spawn(Arc::clone(&relay).run(bus));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!looping.is_finished());
+        assert!(!relay.is_subscribed());
+        looping.abort();
+    }
+}
