@@ -318,6 +318,7 @@ services:
       --env-var complianceToken=${COMPLIANCE_API_TOKEN:?COMPLIANCE_API_TOKEN must be set, run ./integration_test.sh}
       --env-var fakeResendUrl=http://fake-resend:8080
       --env-var jwtSignerUrl=http://jwt-signer:8080
+      ${NEWMAN_FOLDER_ARGS:-}
       --bail
 
   # newman cannot open a WebSocket: this journey (frames, ACL, eviction over

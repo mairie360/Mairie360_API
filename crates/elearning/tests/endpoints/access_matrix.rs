@@ -196,6 +196,9 @@ fn request(name: &str, f: &Fixtures, target: i32, joiner: i32) -> TestRequest {
         }
         "POST /api/v1/admin/elearning/formations/{formation_id}/reminders/" => Some(json!({})),
         "POST /api/v1/formations/{formation_id}/rating/" => Some(json!({ "rating": 4 })),
+        "POST /api/v1/formations/{formation_id}/reviews/" => {
+            Some(json!({ "rating": 4, "comment": "Avis" }))
+        }
         _ => None,
     };
     let request = match method {

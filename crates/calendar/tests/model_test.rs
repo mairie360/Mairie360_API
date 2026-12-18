@@ -164,3 +164,25 @@ fn recurrence_json_contract() {
         serde_json::json!({ "frequency": "weekly", "interval": 2, "days_of_week": [1, 5], "ends_on": "2026-12-18" })
     );
 }
+
+/// MAIR-1439: `days_of_week` set implies a weekly rule, whatever the other fields.
+#[test]
+fn days_of_week_only_with_weekly_frequency() {
+    let start = Utc.with_ymd_and_hms(2026, 9, 14, 10, 0, 0).unwrap();
+    for frequency in [
+        RecurrenceFrequency::Daily,
+        RecurrenceFrequency::Weekly,
+        RecurrenceFrequency::Monthly,
+    ] {
+        for days in [None, Some(vec![0u8]), Some(vec![1, 3])] {
+            let rule = EventRecurrence {
+                frequency,
+                interval: 1,
+                days_of_week: days.clone(),
+                ends_on: None,
+            };
+            let valid = days.is_none() || frequency == RecurrenceFrequency::Weekly;
+            assert_eq!(rule.is_valid_for(start), valid, "{frequency:?} {days:?}");
+        }
+    }
+}
