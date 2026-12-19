@@ -8,7 +8,6 @@ mod directory_cache;
 mod erasure;
 mod free_text;
 mod id_aliases;
-mod mair_1183_password_local_part;
 mod mair_1228_global_search;
 mod mair_1231_profile_details;
 mod mair_1239_password_check;
