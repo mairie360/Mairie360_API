@@ -422,7 +422,9 @@ otherwise; the spec it reads is the one served by the image under test, saved in
 (every other method, 2 VUs, each handler creating what it needs through `fixture()` and deleting it afterwards, so
 handlers are order-independent; the Core fixtures that need a session sign in on the authentication API,
 `AUTH_URL`), one `p(95)` threshold per `op` tag (200 ms reads, 500 ms writes) and
-`http_req_failed < 1%`. k6 waits for the `seeder`, which runs with `ON_ERROR_STOP`. **Adding an endpoint = adding
+`http_req_failed < 1%`. k6 waits for the `seeder`, which runs with `ON_ERROR_STOP`. `load-test.js` sets `systemTags` without `url` and `name` (they carry path ids: 100 000+ series, 6 to 7 GiB, a k6 that
+took CPU from the API on the shared 4 CPUs and made the p95 thresholds flaky); a threshold selects on `op` or `scenario`,
+never on `url` / `name`. **Adding an endpoint = adding
 its handler in `load-test.js`** (`readHandlers` or `writeHandlers`), nothing to do for ZAP. Seed in `init-test.sql`
 the rows the spec's path examples point at (ZAP builds its requests from them) and only what the API cannot create.
 

@@ -210,6 +210,22 @@ function latencyThresholds(coverage, budgetMs) {
 
 export const options = {
   setupTimeout: '5m',
+  // Without `url` and `name`, which carry the ids of the paths (`/admin/users/4821/`), every request
+  // used to create new series on a dozen HTTP metrics: 100 000+ series, 6 to 7 GiB and a k6 busy
+  // enough, on the 4 CPUs it shares with the API and Postgres, to slow the service under test and
+  // make the p95 thresholds flaky. Every threshold selects on `op` or `scenario`, which stay.
+  systemTags: [
+    'status',
+    'method',
+    'scenario',
+    'check',
+    'error',
+    'error_code',
+    'expected_response',
+    'proto',
+    'group',
+    'tls_version',
+  ],
   scenarios: {
     // Each of the three only when the modules that run have operations for it.
     ...(reads && {
