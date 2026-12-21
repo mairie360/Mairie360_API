@@ -11,7 +11,7 @@ use project_api::database::project::create::view::CreateProjectQueryView;
 use project_api::database::project::delete::view::DeleteProjectQueryView;
 use project_api::database::project::get_projects::view::{GetProjectsQueryView, ProjectView};
 use project_api::database::project::update_status::view::{
-    ProjectStatus, UpdateProjectStatusQueryView,
+    ProjectStatus, RecordProjectStatusChangeQueryView, UpdateProjectStatusQueryView,
 };
 use project_api::database::tasks::collaboration::view::{TaskHistoryEntry, TaskHistoryRow};
 use project_api::database::tasks::create_task::view::{
@@ -117,6 +117,17 @@ fn update_status_view_accessors() {
     assert_eq!(view.status(), ProjectStatus::Suspended);
     assert_eq!(view.query_params().len(), 2);
     assert!(view.query_sql().contains("UPDATE projects SET status"));
+}
+
+#[test]
+fn mair_1501_record_status_change_view_signs_the_change_and_only_crosses_completed() {
+    let view = RecordProjectStatusChangeQueryView::new(5, 9, ProjectStatus::Completed);
+    assert_eq!(view.query_params().len(), 3);
+    let sql = view.query_sql();
+    assert!(sql.starts_with("INSERT INTO project_history"));
+    assert!(sql.contains("changed_by"));
+    // Read before the update: only a change that crosses `completed` leaves a row.
+    assert!(sql.contains("(p.status = 'completed') <> ($3::project_status = 'completed')"));
 }
 
 #[test]

@@ -84,7 +84,9 @@ async fn trigger_get_project_activity(
     description = "Returns one page of the activity of the project (MAIR-1089), newest first: its \
                    comments (`POST …/comments/`) and the history entries of all its tasks, \
                    archived ones included (`task_created`, `task_updated`, `status_changed`, \
-                   written by the database). `limit` (default 100, at most 500) and `offset` \
+                   written by the database), and the closure and the reopening of the project itself \
+                   (`project_closed`, `project_reopened`, with their author and date, \
+                   and no task). `limit` (default 100, at most 500) and `offset` \
                    (default 0) page it, `total` counts every entry. Being able to see the project \
                    is enough.",
     responses(

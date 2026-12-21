@@ -10,6 +10,7 @@ use crate::database::project::group::view::{LinkableGroupQueryView, SetProjectGr
 use crate::database::project::update::view::{
     SetProjectResponsibleQueryView, UpdateProjectQueryView,
 };
+use crate::database::project::update_status::view::RecordProjectStatusChangeQueryView;
 use crate::endpoints::v1::projects::access::{
     begin_write_on_closed, commit, AccessDenied, Requirement, PROJECT_CLOSED_MESSAGE,
 };
@@ -88,6 +89,18 @@ async fn trigger_update_project(
         Some(status) => Some(status.stored().ok_or(UpdateProjectError::BadRequest)?),
         None => None,
     };
+    if let Some(status) = status {
+        // A closure or a reopening is recorded with its author before the status changes: the
+        // query reads the status the project still has.
+        tx.execute(&RecordProjectStatusChangeQueryView::new(
+            project_id, user_id, status,
+        ))
+        .await
+        .map_err(|e| {
+            log_db_error("projects/project_id/patch", &e);
+            UpdateProjectError::DatabaseError
+        })?;
+    }
     let mut query_view = UpdateProjectQueryView::new(
         project_id,
         view.name.as_deref().map(str::trim),
@@ -194,7 +207,9 @@ async fn set_project_group(
                    answers `400` and changes nothing.\n\n\
                    A closed project (`Completed`) is read-only: the only change accepted is a \
                    body holding a `status` other than `Completed` and nothing else, which \
-                   reopens it; any other body answers `409` and changes nothing.\n\n\
+                   reopens it; any other body answers `409` and changes nothing. Closing a project \
+                   (`Completed`) and reopening it are recorded with their author and date in the \
+                   activity of the project (`GET …/activity/`).\n\n\
                    The response has an empty body; read the project back with \
                    `GET /api/v1/projects/{project_id}/`.",
     request_body(

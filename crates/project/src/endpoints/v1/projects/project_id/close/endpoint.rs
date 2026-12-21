@@ -6,7 +6,9 @@ use mairie360_api_lib::state::AppState;
 
 use crate::endpoints::db_error::log_db_error;
 
-use crate::database::project::update_status::view::{ProjectStatus, UpdateProjectStatusQueryView};
+use crate::database::project::update_status::view::{
+    ProjectStatus, RecordProjectStatusChangeQueryView, UpdateProjectStatusQueryView,
+};
 use crate::endpoints::v1::projects::access::{
     begin_write_on_closed, commit, AccessDenied, Requirement,
 };
@@ -58,8 +60,20 @@ impl ResponseError for PatchMessageError {
 
 async fn trigger_close_project(
     tx: &mut SmartTransaction,
+    user_id: u64,
     project_id: u64,
 ) -> Result<(), PatchMessageError> {
+    // The closure is recorded first: it reads the status the project still has.
+    tx.execute(&RecordProjectStatusChangeQueryView::new(
+        project_id,
+        user_id,
+        ProjectStatus::Completed,
+    ))
+    .await
+    .map_err(|e| {
+        log_db_error("projects/project_id/close", &e);
+        PatchMessageError::DatabaseError
+    })?;
     let view = UpdateProjectStatusQueryView::new(project_id, ProjectStatus::Completed);
 
     tx.execute(&view).await.map_err(|e| {
@@ -78,8 +92,9 @@ async fn trigger_close_project(
                    `PATCH /api/v1/projects/{project_id}/` with `{\"status\": \"Completed\"}`, \
                    reserved to the managers of the project.\n\n\
                    Idempotent: closing a project already closed also answers `200`. \
-                   The answer has an empty body. To reopen a project, use the `PATCH` \
-                   with another status.",
+                   The answer has an empty body. The closure is recorded with its author and \
+                   its date in the activity of the project (`GET …/activity/`, `project_closed`). \
+                   To reopen a project, use the `PATCH` with another status.",
     responses(
         (
             status = 200,
@@ -143,7 +158,7 @@ pub async fn close_project(
     )
     .await?;
     let project_id = params.project_id();
-    trigger_close_project(&mut tx, project_id).await?;
+    trigger_close_project(&mut tx, auth_user.id, project_id).await?;
     commit(tx, "projects/project_id/close").await?;
     Ok(HttpResponse::Ok())
 }

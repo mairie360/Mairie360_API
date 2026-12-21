@@ -18,6 +18,10 @@ pub enum ActivityKind {
     TaskUpdated,
     /// A task moved to another status.
     StatusChanged,
+    /// The project was closed.
+    ProjectClosed,
+    /// The project was reopened.
+    ProjectReopened,
 }
 
 impl ActivityKind {
@@ -26,6 +30,8 @@ impl ActivityKind {
             "comment" => ActivityKind::Comment,
             "task_created" => ActivityKind::TaskCreated,
             "status_changed" => ActivityKind::StatusChanged,
+            "project_closed" => ActivityKind::ProjectClosed,
+            "project_reopened" => ActivityKind::ProjectReopened,
             _ => ActivityKind::TaskUpdated,
         }
     }
@@ -39,7 +45,8 @@ pub struct ActivityItemView {
     /// spaces, so `(kind, id)` identifies an entry.
     #[schema(example = 31)]
     pub id: u64,
-    /// Task the history entry is about, `null` for a comment.
+    /// Task the history entry is about, `null` for a comment and for the closure or the reopening
+    /// of the project.
     #[schema(example = 77)]
     pub task_id: Option<u64>,
     /// Current title of that task, `null` for a comment.
@@ -59,8 +66,10 @@ pub struct ActivityItemView {
     /// task follow-up, `start_date` included), `null` for a comment and a task creation.
     #[schema(value_type = Option<Object>, example = json!({ "status": { "from": "todo", "to": "in_progress" } }))]
     pub changes: Option<serde_json::Value>,
-    /// Label to display, in French: `Commentaire` for a comment, the label of the task follow-up
-    /// otherwise, with the old and new values (MAIR-1418, e.g. `Statut : À faire → En cours`).
+    /// Label to display, in French: a fixed one for a comment and for the closure or the
+    /// reopening of the project (their date and author are `created_at` and `author_name`), the
+    /// label of the task follow-up otherwise, with the old and new values (MAIR-1418, e.g.
+    /// `Statut : À faire → En cours`).
     #[schema(example = "Statut : À faire → En cours")]
     pub label: String,
     /// The changed fields of a history entry with their French names and displayable values, as
@@ -76,6 +85,10 @@ impl From<ActivityRow> for ActivityItemView {
         let kind = ActivityKind::from_stored(&row.kind);
         let (label, details) = if kind == ActivityKind::Comment {
             ("Commentaire".to_string(), Vec::new())
+        } else if kind == ActivityKind::ProjectClosed {
+            ("Projet clôturé".to_string(), Vec::new())
+        } else if kind == ActivityKind::ProjectReopened {
+            ("Projet rouvert".to_string(), Vec::new())
         } else {
             let entry = TaskHistoryEntry::from(TaskHistoryRow {
                 id: row.id,
@@ -139,6 +152,38 @@ mod tests {
             new_status: (kind == "status_changed").then(|| "in_progress".to_string()),
             created_at: "2026-11-21T09:30:00.000Z".to_string(),
             assignee_names: None,
+        }
+    }
+
+    #[test]
+    fn mair_1501_the_closure_and_the_reopening_of_the_project_get_their_label_and_author() {
+        for (stored, kind, label) in [
+            (
+                "project_closed",
+                ActivityKind::ProjectClosed,
+                "Projet clôturé",
+            ),
+            (
+                "project_reopened",
+                ActivityKind::ProjectReopened,
+                "Projet rouvert",
+            ),
+        ] {
+            let mut closed = row(stored);
+            closed.task_id = None;
+            closed.task_title = None;
+            closed.old_status = Some("active".to_string());
+            closed.new_status = Some("completed".to_string());
+            let item = ActivityItemView::from(closed);
+            assert_eq!((item.kind, item.label.as_str()), (kind, label));
+            assert_eq!(item.task_id, None);
+            assert!(item.details.is_empty());
+            assert_eq!(item.author_name.as_deref(), Some("Jean Dupont"));
+            assert_eq!(item.created_at, "2026-11-21T09:30:00.000Z");
+            assert_eq!(
+                serde_json::to_value(item.kind).unwrap(),
+                serde_json::json!(stored)
+            );
         }
     }
 
