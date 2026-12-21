@@ -141,6 +141,42 @@ pub async fn create_attachment(
 }
 
 #[derive(serde::Deserialize)]
+struct CreateFileLessContent {
+    params: Vec<QueryParam>,
+}
+
+impl ApiRequestDto for CreateFileLessContent {
+    fn query_sql(&self) -> &'static str {
+        // A content without a file (`quiz`, `other`): `file_name` and `file_url` stay NULL.
+        "INSERT INTO course_attachments (module_id, title, file_type) \
+         VALUES ($1, $2, $3::attachment_type) RETURNING id"
+    }
+
+    fn query_params(&self) -> &[QueryParam] {
+        &self.params
+    }
+}
+
+/// Creates a content without a file (`file_name`, `file_url` and size NULL) under its title.
+pub async fn create_file_less_content(
+    db: &SmartDatabase,
+    module_id: i32,
+    title: &str,
+    file_type: &str,
+) -> i32 {
+    let view = CreateFileLessContent {
+        params: vec![
+            QueryParam::I32(module_id),
+            QueryParam::Text(title.to_string()),
+            QueryParam::Text(file_type.to_string()),
+        ],
+    };
+    db.fetch_scalar::<i32, _>(&view)
+        .await
+        .expect("failed to create test content without file")
+}
+
+#[derive(serde::Deserialize)]
 struct CreateUser {
     params: Vec<QueryParam>,
 }

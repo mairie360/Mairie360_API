@@ -17,12 +17,13 @@ use crate::endpoints::v1::formations::formation_id::module_id::ModuleIdParams;
 use crate::error::log_error;
 
 fn map_file(row: ModuleAttachmentRow) -> File {
+    // A content without a file (`quiz`, `other`, `link`) is listed under its title.
     // `file_url` (the S3 object key) is deliberately not exposed here: clients
     // fetch a viewable URL for a single file via
     // `GET /v1/formations/{formation_id}/{module_id}/{attachment_id}`.
     File {
         id: id_from_sql(row.id()),
-        file_name: row.file_name().to_string(),
+        file_name: row.display_name().to_string(),
         file_type: FileType::from(row.file_type().to_string()),
         file_size_bytes: row.file_size_bytes(),
     }
@@ -120,7 +121,9 @@ async fn trigger_get_module(
                    the formation of the path (`404` otherwise).\n\n\
                    `file_size_bytes` can be `null` for a file whose size was not recorded. A \
                    `file_type` of `Error` flags a type stored in the database that the API cannot \
-                   interpret. A module without files returns an empty `files` list.",
+                   interpret. A content without a file (`quiz`, `other`, `link`) is listed under its title in \
+                   `file_name`, with its `file_type` (`Error` for a type the API does not expose), and \
+                   has no viewing URL. A module without contents returns an empty `files` list.",
     responses(
         (
             status = 200,
@@ -129,7 +132,8 @@ async fn trigger_get_module(
             example = json!({
                 "files": [
                     { "id": 31, "file_name": "rgpd-principes.pdf", "file_type": "Pdf", "file_size_bytes": 482913 },
-                    { "id": 32, "file_name": "rgpd-introduction.mp4", "file_type": "Video", "file_size_bytes": null }
+                    { "id": 32, "file_name": "rgpd-introduction.mp4", "file_type": "Video", "file_size_bytes": null },
+                    { "id": 33, "file_name": "Final quiz", "file_type": "Error", "file_size_bytes": null }
                 ]
             })
         ),
@@ -191,4 +195,23 @@ pub async fn get_module(
     let formation =
         trigger_get_module(state, params.formation_id, params.module_id, auth_user.id).await?;
     Ok(HttpResponse::Ok().json(formation))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mair_1496_a_content_without_file_is_listed_under_its_title() {
+        let row: ModuleAttachmentRow = serde_json::from_value(serde_json::json!({
+            "id": 7, "file_name": null, "title": "Final quiz", "file_type": "quiz",
+            "file_url": null, "file_size_bytes": null
+        }))
+        .unwrap();
+        let file = map_file(row);
+        assert_eq!(file.id, 7);
+        assert_eq!(file.file_name, "Final quiz");
+        assert!(matches!(file.file_type, FileType::Error));
+        assert_eq!(file.file_size_bytes, None);
+    }
 }
