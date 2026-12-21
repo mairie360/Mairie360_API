@@ -55783,11 +55783,11 @@
           ]
         },
         {
-          "name": "Passwords containing the e-mail local part (MAIR-1183)",
-          "description": "MAIR-1183: a password may contain the local part of the account's e-mail address. An administrator creates an account with such a password, sets its final password (still containing the local part) through the administrator reset, and the user signs in with it at once: the reset clears the first-connection step. The first name and last name are still refused.",
+          "name": "Passwords containing the e-mail local part (MAIR-1201)",
+          "description": "MAIR-1201: the policy refuses again a password containing the local part of the account's e-mail address (MAIR-757, relaxed by MAIR-1183 for the ATP). The account creation and the administrator reset answer 400 naming the e-mail rule.",
           "item": [
             {
-              "name": "MAIR-1183 An administrator creates an account whose password contains the e-mail local part",
+              "name": "MAIR-1201 An administrator cannot create an account whose password contains the e-mail local part",
               "event": [
                 {
                   "listen": "prerequest",
@@ -55796,9 +55796,9 @@
                     "exec": [
                       "const suffix = Array.from({ length: 8 }, () => 'abcdefghijklmnopqrstuvwxyz'[Math.floor(Math.random() * 26)]).join('');",
                       "const local = `agent${suffix}`;",
-                      "pm.environment.set('local_1183', local);",
-                      "pm.environment.set('email_1183', `${local}@mairie360.test`);",
-                      "pm.environment.set('password_1183', `Clef_${local}_2026`);"
+                      "pm.environment.set('local_1201', local);",
+                      "pm.environment.set('email_1201', `${local}@mairie360.test`);",
+                      "pm.environment.set('password_1201', `Clef_${local}_2026`);"
                     ]
                   }
                 },
@@ -55807,13 +55807,13 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"Status is 201\", function () {",
-                      "    pm.response.to.have.status(201);",
+                      "pm.test(\"Status is 400\", function () {",
+                      "    pm.response.to.have.status(400);",
                       "});",
-                      "pm.test('The new account id is returned', function () {",
-                      "    pm.expect(pm.response.json().id).to.be.a('number');",
-                      "});",
-                      "pm.environment.set('user_1183', pm.response.json().id);"
+                      "pm.test('The plain-text error names the e-mail rule', function () {",
+                      "    pm.expect(pm.response.headers.get('Content-Type')).to.include('text/plain');",
+                      "    pm.expect(pm.response.text()).to.include(\"must not contain the account's e-mail address\");",
+                      "});"
                     ]
                   }
                 }
@@ -55845,20 +55845,21 @@
                 },
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"first_name\": \"Dominique\",\n  \"last_name\": \"Fontaine\",\n  \"email\": \"{{email_1183}}\",\n  \"password\": \"{{password_1183}}\"\n}"
+                  "raw": "{\n  \"first_name\": \"Dominique\",\n  \"last_name\": \"Fontaine\",\n  \"email\": \"{{email_1201}}\",\n  \"password\": \"{{password_1201}}\"\n}"
                 }
               },
               "response": []
             },
             {
-              "name": "MAIR-1183 The administrator reset still refuses a password containing the first name",
+              "name": "MAIR-1201 The same account is created with a password free of its identity",
               "event": [
                 {
                   "listen": "prerequest",
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.environment.set('password_1183_first_name', `${pm.environment.get('local_1183')}-Dominique`);"
+                      "const suffix = Array.from({ length: 6 }, () => 'abcdefghijklmnopqrstuvwxyz'[Math.floor(Math.random() * 26)]).join('');",
+                      "pm.environment.set('password_1201', `Velo-Riviere-${suffix}`);"
                     ]
                   }
                 },
@@ -55867,183 +55868,13 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
+                      "pm.test(\"Status is 201\", function () {",
+                      "    pm.response.to.have.status(201);",
                       "});",
-                      "pm.test('The plain-text error names the broken rule', function () {",
-                      "    pm.expect(pm.response.headers.get('Content-Type')).to.include('text/plain');",
-                      "    pm.expect(pm.response.text()).to.include('first name');",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "PATCH",
-                "header": [
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt_admin}}"
-                  },
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/admin/users/{{user_1183}}/password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "admin",
-                    "users",
-                    "{{user_1183}}",
-                    "password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"new_password\": \"{{password_1183_first_name}}\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-1183 The administrator reset still refuses a password containing the last name",
-              "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.environment.set('password_1183_last_name', `FONTAINE-${pm.environment.get('local_1183')}`);"
-                    ]
-                  }
-                },
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 400\", function () {",
-                      "    pm.response.to.have.status(400);",
+                      "pm.test('The new account id is returned', function () {",
+                      "    pm.expect(pm.response.json().id).to.be.a('number');",
                       "});",
-                      "pm.test('The plain-text error names the broken rule', function () {",
-                      "    pm.expect(pm.response.headers.get('Content-Type')).to.include('text/plain');",
-                      "    pm.expect(pm.response.text()).to.include('last name');",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "PATCH",
-                "header": [
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt_admin}}"
-                  },
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/admin/users/{{user_1183}}/password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "admin",
-                    "users",
-                    "{{user_1183}}",
-                    "password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"new_password\": \"{{password_1183_last_name}}\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-1183 The administrator sets a final password containing the e-mail local part",
-              "event": [
-                {
-                  "listen": "prerequest",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.environment.set('password_1183_final', `${pm.environment.get('local_1183').toUpperCase()}-Velo-2026`);"
-                    ]
-                  }
-                },
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 204\", function () {",
-                      "    pm.response.to.have.status(204);",
-                      "});"
-                    ]
-                  }
-                }
-              ],
-              "request": {
-                "method": "PATCH",
-                "header": [
-                  {
-                    "key": "Authorization",
-                    "value": "Bearer {{jwt_admin}}"
-                  },
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
-                  }
-                ],
-                "url": {
-                  "raw": "{{baseUrl}}/api/v1/admin/users/{{user_1183}}/password",
-                  "host": [
-                    "{{baseUrl}}"
-                  ],
-                  "path": [
-                    "api",
-                    "v1",
-                    "admin",
-                    "users",
-                    "{{user_1183}}",
-                    "password"
-                  ]
-                },
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n  \"new_password\": \"{{password_1183_final}}\"\n}"
-                }
-              },
-              "response": []
-            },
-            {
-              "name": "MAIR-1183 The user signs in with that password, without the first-connection step",
-              "event": [
-                {
-                  "listen": "test",
-                  "script": {
-                    "type": "text/javascript",
-                    "exec": [
-                      "pm.test(\"Status is 200\", function () {",
-                      "    pm.response.to.have.status(200);",
-                      "});",
-                      "pm.test('A session is opened', function () {",
-                      "    pm.expect(pm.response.json().refresh_token).to.be.a('string').and.not.empty;",
-                      "});",
-                      "['local_1183', 'email_1183', 'password_1183', 'password_1183_first_name', 'password_1183_last_name', 'password_1183_final', 'user_1183'].forEach((key) => pm.environment.unset(key));"
+                      "pm.environment.set('user_1201', pm.response.json().id);"
                     ]
                   }
                 }
@@ -56052,25 +55883,92 @@
                 "method": "POST",
                 "header": [
                   {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}"
+                  },
+                  {
                     "key": "Content-Type",
                     "value": "application/json"
                   }
                 ],
                 "url": {
-                  "raw": "{{authBaseUrl}}/api/v1/auth/login",
+                  "raw": "{{baseUrl}}/api/v1/admin/users/",
                   "host": [
-                    "{{authBaseUrl}}"
+                    "{{baseUrl}}"
                   ],
                   "path": [
                     "api",
                     "v1",
-                    "auth",
-                    "login"
+                    "admin",
+                    "users",
+                    ""
                   ]
                 },
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{email_1183}}\",\n  \"password\": \"{{password_1183_final}}\",\n  \"device_info\": \"newman\"\n}"
+                  "raw": "{\n  \"first_name\": \"Dominique\",\n  \"last_name\": \"Fontaine\",\n  \"email\": \"{{email_1201}}\",\n  \"password\": \"{{password_1201}}\"\n}"
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "MAIR-1201 The administrator reset refuses a password containing the e-mail local part",
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.environment.set('password_1201_reset', `${pm.environment.get('local_1201').toUpperCase()}-Velo-2026`);"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 400\", function () {",
+                      "    pm.response.to.have.status(400);",
+                      "});",
+                      "pm.test('The plain-text error names the e-mail rule', function () {",
+                      "    pm.expect(pm.response.headers.get('Content-Type')).to.include('text/plain');",
+                      "    pm.expect(pm.response.text()).to.include(\"must not contain the account's e-mail address\");",
+                      "});",
+                      "['local_1201', 'email_1201', 'password_1201', 'password_1201_reset', 'user_1201'].forEach((key) => pm.environment.unset(key));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/admin/users/{{user_1201}}/password",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "admin",
+                    "users",
+                    "{{user_1201}}",
+                    "password"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"new_password\": \"{{password_1201_reset}}\"\n}"
                 }
               },
               "response": []

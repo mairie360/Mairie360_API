@@ -1,6 +1,7 @@
 //! MAIR-757: the password policy (CNIL 2022) on every route that sets a password. A password of
-//! fewer than 12 characters, a commonly used one, or one containing the account's first name or
-//! last name answers `400` naming the rule; the one-time tokens stay usable after a
+//! fewer than 12 characters, a commonly used one, or one containing the account's first name,
+//! last name or the local part of its e-mail address (restored by MAIR-1201) answers `400` naming
+//! the rule; the one-time tokens stay usable after a
 //! refusal so the agent can try again.
 
 use crate::common::{core_db_url, get_pool, users::create_user, users::unique_marker};
@@ -91,6 +92,31 @@ async fn mair_757_account_creation_names_the_broken_rule() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
+/// MAIR-1201: the local part of the e-mail address is refused again, whatever its case. The local
+/// part holds neither the first name nor the last name, so the e-mail rule is the one named.
+#[tokio::test]
+async fn mair_1201_account_creation_refuses_the_email_local_part() {
+    std::sync::LazyLock::force(&INIT);
+    let state = web::Data::new(
+        AppState::new("redis://127.0.0.1:6379".to_string(), core_db_url().await).await,
+    );
+    let app = init_app!(state);
+    let local = unique_marker("accueil");
+    let email = format!("{local}@mairie.example.com");
+
+    for password in [
+        format!("Clef_{local}_2026"),
+        format!("{}-Velo", local.to_uppercase()),
+    ] {
+        let (status, body) = call!(app, create(&email, &password));
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("e-mail address"), "{body}");
+    }
+    // The domain alone is not part of the rule.
+    let (status, body) = call!(app, create(&email, "Velo-mairie.example.com"));
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
 #[tokio::test]
 async fn mair_757_administrator_reset_applies_the_policy() {
     std::sync::LazyLock::force(&INIT);
@@ -107,11 +133,25 @@ async fn mair_757_administrator_reset_applies_the_policy() {
             .set_json(json!({ "new_password": password }))
     };
 
+    // An e-mail whose local part holds neither name, so that the e-mail rule is the one named.
+    let local = unique_marker("guichet");
+    let raw = crate::common::get_raw_pool(crate::common::own_db_url().await).await;
+    sqlx::query("UPDATE users SET email = $1 WHERE id = $2")
+        .bind(format!("{local}@example.com"))
+        .bind(user)
+        .execute(&raw)
+        .await
+        .unwrap();
+
     for (password, rule) in [
-        ("short-pass", "at least 12 characters"),
-        ("Isidore-Mairie-2026", "first name"),
+        ("short-pass".to_string(), "at least 12 characters"),
+        ("Isidore-Mairie-2026".to_string(), "first name"),
+        (
+            format!("Clef-{}-2026", local.to_uppercase()),
+            "e-mail address",
+        ),
     ] {
-        let (status, body) = call!(app, set(password));
+        let (status, body) = call!(app, set(&password));
         assert_eq!(status, StatusCode::BAD_REQUEST, "{password}: {body}");
         assert!(body.contains(rule), "{password}: {body}");
     }

@@ -170,7 +170,7 @@ async fn patch_user(
         ),
         (
             status = 400,
-            description = "Malformed JSON body, `userId` in the path not an integer, or a field breaking its rules: `first_name` / `last_name` 1 to 64 characters, no control character; `email` a valid address of at most 320 characters; `phone_number` not a valid number of `phone_country` (32 characters at most; a national number without `phone_country` is read as French, MAIR-1418); `phone_country` not an ISO 3166-1 alpha-2 code, or sent without `phone_number`; `password` 12 to 255 characters without control character, not a commonly used password, not containing the account's first name or last name. The body names the first invalid field.",
+            description = "Malformed JSON body, `userId` in the path not an integer, or a field breaking its rules: `first_name` / `last_name` 1 to 64 characters, no control character; `email` a valid address of at most 320 characters; `phone_number` not a valid number of `phone_country` (32 characters at most; a national number without `phone_country` is read as French, MAIR-1418); `phone_country` not an ISO 3166-1 alpha-2 code, or sent without `phone_number`; `password` 12 to 255 characters without control character, not a commonly used password, not containing the account's first name, last name or e-mail address (its local part). The body names the first invalid field.",
             body = String,
             content_type = "text/plain",
             example = json!("Invalid `password`: must be at least 12 characters")
