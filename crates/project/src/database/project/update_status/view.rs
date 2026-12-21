@@ -105,10 +105,10 @@ impl RecordProjectStatusChangeQueryView {
 
 impl ApiRequestDto for RecordProjectStatusChangeQueryView {
     fn query_sql(&self) -> &'static str {
-        "INSERT INTO project_history (project_id, action, changed_by, old_status, new_status) \
+        "INSERT INTO project_history (project_id, action, changed_by, old_status, new_status, changed_at) \
          SELECT p.id, \
                 CASE WHEN $3::project_status = 'completed' THEN 'closed' ELSE 'reopened' END, \
-                $2, p.status, $3::project_status \
+                $2, p.status, $3::project_status, clock_timestamp() \
          FROM projects p \
          WHERE p.id = $1 AND (p.status = 'completed') <> ($3::project_status = 'completed')"
     }
