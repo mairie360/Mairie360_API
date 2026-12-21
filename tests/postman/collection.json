@@ -32317,6 +32317,7 @@
                       "    pm.response.to.have.status(200);",
                       "});",
                       "pm.test(\"It has one module\", function () {",
+                      "    pm.expect(pm.response.json().modules).to.have.lengthOf(1);",
                       "    pm.environment.set(\"mair_1496_module_id\", pm.response.json().modules[0].id);",
                       "});"
                     ]
