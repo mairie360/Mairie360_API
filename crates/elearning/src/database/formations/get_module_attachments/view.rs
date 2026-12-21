@@ -2,8 +2,9 @@ use mairie360_api_lib::database::db_interface::{
     id_from_sql, id_to_sql, ApiRequestDto, QueryParam,
 };
 
-/// Lists the files attached to a module, scoped to the parent course so a
-/// mismatched `(formation_id, module_id)` pair simply returns no rows.
+/// Lists the contents attached to a module, scoped to the parent course so a
+/// mismatched `(formation_id, module_id)` pair simply returns no rows. A content without a
+/// file (`quiz`, `other`, `link`) has no `file_name` nor `file_url`: its `title` stands in.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GetModuleAttachmentsQueryView {
     params: Vec<QueryParam>,
@@ -31,8 +32,8 @@ impl GetModuleAttachmentsQueryView {
 impl ApiRequestDto for GetModuleAttachmentsQueryView {
     fn query_sql(&self) -> &'static str {
         "SELECT to_jsonb(t) FROM ( \
-            SELECT ca.id, ca.file_name, ca.file_type::text AS file_type, ca.file_url, \
-                ca.file_size_bytes \
+            SELECT ca.id, ca.file_name, ca.title, ca.file_type::text AS file_type, \
+                ca.file_url, ca.file_size_bytes \
             FROM course_attachments ca \
             JOIN course_modules cm ON cm.id = ca.module_id \
             WHERE ca.module_id = $1 AND cm.course_id = $2 \
@@ -48,9 +49,13 @@ impl ApiRequestDto for GetModuleAttachmentsQueryView {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModuleAttachmentRow {
     id: i32,
-    file_name: String,
+    /// `NULL` for a content without a file.
+    file_name: Option<String>,
+    /// Always set (`NOT NULL`): the name shown for a content without a file.
+    title: String,
     file_type: String,
-    file_url: String,
+    /// `NULL` for a content without a file.
+    file_url: Option<String>,
     file_size_bytes: Option<i64>,
 }
 
@@ -59,19 +64,50 @@ impl ModuleAttachmentRow {
         self.id
     }
 
-    pub fn file_name(&self) -> &str {
-        &self.file_name
+    /// The name of the file, or the title of the content when it has no file.
+    pub fn display_name(&self) -> &str {
+        self.file_name.as_deref().unwrap_or(&self.title)
     }
 
     pub fn file_type(&self) -> &str {
         &self.file_type
     }
 
-    pub fn file_url(&self) -> &str {
-        &self.file_url
+    pub fn file_url(&self) -> Option<&str> {
+        self.file_url.as_deref()
     }
 
     pub fn file_size_bytes(&self) -> Option<i64> {
         self.file_size_bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn mair_1496_a_content_without_file_deserializes_and_shows_its_title() {
+        let row: ModuleAttachmentRow = serde_json::from_value(json!({
+            "id": 7, "file_name": null, "title": "Final quiz", "file_type": "quiz",
+            "file_url": null, "file_size_bytes": null
+        }))
+        .unwrap();
+        assert_eq!(row.display_name(), "Final quiz");
+        assert_eq!(row.file_type(), "quiz");
+        assert_eq!(row.file_url(), None);
+        assert_eq!(row.file_size_bytes(), None);
+    }
+
+    #[test]
+    fn mair_1496_a_stored_file_keeps_its_file_name() {
+        let row: ModuleAttachmentRow = serde_json::from_value(json!({
+            "id": 8, "file_name": "guide.pdf", "title": "Guide", "file_type": "pdf",
+            "file_url": "key/guide.pdf", "file_size_bytes": 25
+        }))
+        .unwrap();
+        assert_eq!(row.display_name(), "guide.pdf");
+        assert_eq!(row.file_url(), Some("key/guide.pdf"));
     }
 }

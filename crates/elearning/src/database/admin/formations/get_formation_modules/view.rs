@@ -36,7 +36,7 @@ impl ApiRequestDto for GetFormationModulesQueryView {
                 CASE WHEN $2 THEN ( \
                     SELECT json_agg(json_build_object( \
                         'id', ca.id, \
-                        'file_name', ca.file_name, \
+                        'file_name', COALESCE(ca.file_name, ca.title), \
                         'file_type', ca.file_type::text \
                     ) ORDER BY ca.id) \
                     FROM course_attachments ca WHERE ca.module_id = cm.id \

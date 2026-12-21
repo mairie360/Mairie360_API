@@ -36,7 +36,8 @@ pub struct File {
     /// `/api/v1/formations/{formation_id}/{module_id}/{attachment_id}/` to get its URL.
     #[schema(example = 31)]
     pub id: u64,
-    /// Name of the file as shown to the agent.
+    /// Name of the file as shown to the agent. A content without a file (`quiz`, `other`, `link`)
+    /// shows its title instead, so this field is never `null`.
     #[schema(example = "rgpd-principes.pdf")]
     pub file_name: String,
     /// Type of the file. `Error` flags a type stored in the database that the API cannot interpret.
