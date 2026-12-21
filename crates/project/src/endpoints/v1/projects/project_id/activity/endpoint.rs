@@ -84,7 +84,9 @@ async fn trigger_get_project_activity(
     description = "Returns one page of the activity of the project (MAIR-1089), newest first: its \
                    comments (`POST …/comments/`) and the history entries of all its tasks, \
                    archived ones included (`task_created`, `task_updated`, `status_changed`, \
-                   written by the database). `limit` (default 100, at most 500) and `offset` \
+                   written by the database), and the closure and the reopening of the project itself \
+                   (`project_closed`, `project_reopened`, with their author and date, \
+                   and no task). `limit` (default 100, at most 500) and `offset` \
                    (default 0) page it, `total` counts every entry. Being able to see the project \
                    is enough.",
     responses(
@@ -98,8 +100,12 @@ async fn trigger_get_project_activity(
                "changes": { "status": { "from": "todo", "to": "in_progress" } },
                "label": "Statut : À faire → En cours",
                "details": [{ "field": "status", "label": "Statut", "from": "À faire", "to": "En cours" }],
-               "created_at": "2026-11-20T15:04:00.000Z" }
-         ], "total": 2 })),
+               "created_at": "2026-11-20T15:04:00.000Z" },
+             { "kind": "project_closed", "id": 3, "task_id": null, "task_title": null,
+               "author_id": 51, "author_name": "Amina Bensaïd", "message": null,
+               "changes": null, "label": "Projet clôturé", "details": [],
+               "created_at": "2026-11-19T10:00:00.000Z" }
+         ], "total": 3 })),
         (status = 400, description = "A URL segment is not an integer, or `limit` / `offset` is not a non-negative integer.",
          body = String, content_type = "text/plain", example = json!("Path deserialize error: can not parse `abc` to a u64")),
         (status = 401, description = "Missing `Authorization` header, invalid or expired JWT, or revoked session.",

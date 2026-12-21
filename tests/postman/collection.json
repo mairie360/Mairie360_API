@@ -12341,6 +12341,71 @@
               "response": []
             },
             {
+              "name": "MAIR-1501 The activity shows the closure with its date and author",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/projects/{{closed_project_id}}/activity/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "projects",
+                    "{{closed_project_id}}",
+                    "activity",
+                    ""
+                  ]
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"The closure is an entry of the project, not of a task\", function () {",
+                      "    const items = pm.response.json().items.filter(i => i.kind === \"project_closed\");",
+                      "    pm.expect(items).to.have.lengthOf(1);",
+                      "    const closure = items[0];",
+                      "    pm.expect(closure.id).to.be.a(\"number\").above(0);",
+                      "    pm.expect(closure.task_id).to.eql(null);",
+                      "    pm.expect(closure.task_title).to.eql(null);",
+                      "    pm.expect(closure.message).to.eql(null);",
+                      "    pm.expect(closure.label).to.eql(\"Projet clôturé\");",
+                      "    pm.expect(closure.details).to.eql([]);",
+                      "});",
+                      "pm.test(\"The closure carries the author who closed the project\", function () {",
+                      "    const closure = pm.response.json().items.find(i => i.kind === \"project_closed\");",
+                      "    pm.expect(closure.author_id).to.eql(Number(pm.environment.get(\"admin_user_id\")));",
+                      "    pm.expect(closure.author_name).to.be.a(\"string\").and.not.empty;",
+                      "});",
+                      "pm.test(\"The closure carries its date, in UTC with milliseconds\", function () {",
+                      "    const closure = pm.response.json().items.find(i => i.kind === \"project_closed\");",
+                      "    pm.expect(closure.created_at).to.match(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/);",
+                      "    pm.expect(Math.abs(Date.now() - new Date(closure.created_at).getTime())).to.be.below(10 * 60 * 1000);",
+                      "});",
+                      "pm.test(\"Nothing about a reopening yet\", function () {",
+                      "    pm.expect(pm.response.json().items.filter(i => i.kind === \"project_reopened\")).to.have.lengthOf(0);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "response": []
+            },
+            {
               "name": "MAIR-1200 Closing it again stays idempotent",
               "request": {
                 "method": "PATCH",
@@ -12373,6 +12438,50 @@
                     "exec": [
                       "pm.test(\"Status is 200\", function () {",
                       "    pm.response.to.have.status(200);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "response": []
+            },
+            {
+              "name": "MAIR-1501 Closing it again adds no second closure to the activity",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/projects/{{closed_project_id}}/activity/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "projects",
+                    "{{closed_project_id}}",
+                    "activity",
+                    ""
+                  ]
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"Still one closure\", function () {",
+                      "    pm.expect(pm.response.json().items.filter(i => i.kind === \"project_closed\")).to.have.lengthOf(1);",
                       "});"
                     ]
                   }
@@ -12470,6 +12579,61 @@
                       "});",
                       "pm.test(\"Reopened in Review\", function () {",
                       "    pm.expect(pm.response.json().project.status).to.eql(\"Review\");",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "response": []
+            },
+            {
+              "name": "MAIR-1501 The activity shows the reopening after the closure",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/projects/{{closed_project_id}}/activity/",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "projects",
+                    "{{closed_project_id}}",
+                    "activity",
+                    ""
+                  ]
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"The reopening is the newest entry, signed and dated\", function () {",
+                      "    const items = pm.response.json().items;",
+                      "    const reopened = items.filter(i => i.kind === \"project_reopened\");",
+                      "    pm.expect(reopened).to.have.lengthOf(1);",
+                      "    pm.expect(items.indexOf(reopened[0])).to.be.below(items.findIndex(i => i.kind === \"project_closed\"));",
+                      "    pm.expect(reopened[0].label).to.eql(\"Projet rouvert\");",
+                      "    pm.expect(reopened[0].task_id).to.eql(null);",
+                      "    pm.expect(reopened[0].author_id).to.eql(Number(pm.environment.get(\"admin_user_id\")));",
+                      "    pm.expect(reopened[0].author_name).to.be.a(\"string\").and.not.empty;",
+                      "    pm.expect(reopened[0].created_at).to.match(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/);",
+                      "});",
+                      "pm.test(\"The closure is still listed, once\", function () {",
+                      "    pm.expect(pm.response.json().items.filter(i => i.kind === \"project_closed\")).to.have.lengthOf(1);",
                       "});"
                     ]
                   }

@@ -270,8 +270,10 @@ async fn mair_1200_a_closed_project_stays_readable_deletable_and_closable() {
         assert_eq!(status(&app, get(&uri, user)).await, 200, "{uri}");
     }
     let activity = json(&app, get(&format!("{p}activity/"), s.member)).await;
+    // The closure is the newest entry of the activity (MAIR-1501), the comment stays readable.
+    assert_eq!(activity["items"][0]["kind"], "project_closed", "{activity}");
     assert_eq!(
-        activity["items"][0]["message"], "Avant la clôture.",
+        activity["items"][1]["message"], "Avant la clôture.",
         "{activity}"
     );
 

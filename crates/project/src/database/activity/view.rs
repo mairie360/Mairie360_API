@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 // cache. The timestamps are formatted like the task follow-up (`Date.prototype.toISOString`).
 
 /// One entry of the activity feed of a project: a comment of the project (`kind` = `comment`)
-/// or an entry of the history of one of its tasks (`kind` = its `action`: `task_created`,
-/// `task_updated`, `status_changed`). `(kind = 'comment', id)` and `(kind <> 'comment', id)`
-/// are two id spaces.
+/// an entry of the history of one of its tasks (`kind` = its `action`: `task_created`,
+/// `task_updated`, `status_changed`), or the closure or the reopening of the project itself
+/// (`project_closed`, `project_reopened`, no task). The ids of the comments, of the task history
+/// and of the project history are three id spaces: `(kind, id)` identifies an entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActivityRow {
     pub kind: String,
@@ -71,6 +72,11 @@ impl ApiRequestDto for GetProjectActivityQueryView {
                            h.label, h.old_status::text, h.new_status::text, h.changed_at, 1 \
                     FROM task_history h JOIN tasks t ON t.id = h.task_id \
                     WHERE t.project_id = $1 \
+                    UNION ALL \
+                    SELECT 'project_' || h.action, h.id::int, NULL, NULL, h.changed_by, NULL, NULL, \
+                           NULL, h.old_status::text, h.new_status::text, \
+                           h.changed_at AT TIME ZONE 'UTC', 2 \
+                    FROM project_history h WHERE h.project_id = $1 \
                 ) feed LEFT JOIN users u ON u.id = feed.author_id \
              ) t"
         )
