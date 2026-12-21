@@ -100,12 +100,8 @@ async fn trigger_get_project_activity(
                "changes": { "status": { "from": "todo", "to": "in_progress" } },
                "label": "Statut : À faire → En cours",
                "details": [{ "field": "status", "label": "Statut", "from": "À faire", "to": "En cours" }],
-               "created_at": "2026-11-20T15:04:00.000Z" },
-             { "kind": "project_closed", "id": 3, "task_id": null, "task_title": null,
-               "author_id": 51, "author_name": "Amina Bensaïd", "message": null,
-               "changes": null, "label": "Projet clôturé", "details": [],
-               "created_at": "2026-11-19T10:00:00.000Z" }
-         ], "total": 3 })),
+               "created_at": "2026-11-20T15:04:00.000Z" }
+         ], "total": 2 })),
         (status = 400, description = "A URL segment is not an integer, or `limit` / `offset` is not a non-negative integer.",
          body = String, content_type = "text/plain", example = json!("Path deserialize error: can not parse `abc` to a u64")),
         (status = 401, description = "Missing `Authorization` header, invalid or expired JWT, or revoked session.",

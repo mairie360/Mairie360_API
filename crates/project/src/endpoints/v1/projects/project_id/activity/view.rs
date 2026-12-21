@@ -66,9 +66,10 @@ pub struct ActivityItemView {
     /// task follow-up, `start_date` included), `null` for a comment and a task creation.
     #[schema(value_type = Option<Object>, example = json!({ "status": { "from": "todo", "to": "in_progress" } }))]
     pub changes: Option<serde_json::Value>,
-    /// Label to display, in French: `Commentaire` for a comment, `Projet clôturé` or `Projet
-    /// rouvert` for the closure or the reopening of the project (its date and author are
-    /// `created_at` and `author_name`), the label of the task follow-up otherwise, with the old and new values (MAIR-1418, e.g. `Statut : À faire → En cours`).
+    /// Label to display, in French: a fixed one for a comment and for the closure or the
+    /// reopening of the project (their date and author are `created_at` and `author_name`), the
+    /// label of the task follow-up otherwise, with the old and new values (MAIR-1418, e.g.
+    /// `Statut : À faire → En cours`).
     #[schema(example = "Statut : À faire → En cours")]
     pub label: String,
     /// The changed fields of a history entry with their French names and displayable values, as
