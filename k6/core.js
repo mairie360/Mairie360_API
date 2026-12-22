@@ -292,6 +292,12 @@ export const readHandlers = {
   'GET /api/v1/admin/users/{userId}/': ({ request }) =>
     check(request({ path: { userId: MEMBER_ID } }), { 'admin user 200': (r) => r.status === 200 }),
   'GET /api/v1/admin/roles/': ({ request }) => check(request(), { 'admin roles 200': (r) => r.status === 200 }),
+  // Every group of the platform (MAIR-1508).
+  'GET /api/v1/admin/groups/': ({ request }) =>
+    check(request(), {
+      'admin groups 200': (r) => r.status === 200,
+      'admin groups reads the seed': (r) => r.status === 200 && r.json('groups').length > 0,
+    }),
   'GET /api/v1/admin/services/': ({ request }) =>
     check(request(), { 'admin services 200': (r) => r.status === 200 && Array.isArray(r.json('services')) }),
   // MAIR-773: stolen-session alerts (the static JWT's account has none) and the sign-in journal.

@@ -1,4 +1,5 @@
 pub mod doc;
+pub mod groups;
 pub mod roles;
 pub mod security_alerts;
 pub mod services;
@@ -14,6 +15,7 @@ pub fn config(cfg: &mut web::ServiceConfig) {
         web::scope("/admin")
             // On the scope itself, not decided from the path: see `admin_guard` (MAIR-390).
             .wrap(from_fn(admin_guard))
+            .configure(groups::config)
             .configure(roles::config)
             .configure(security_alerts::config)
             .configure(services::config)

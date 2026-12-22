@@ -157,6 +157,10 @@ search is `/api/v1/user/search`. `core_api::CoreModule::start` only reads its co
 `TOTP_ENCRYPTION_KEY`, `WEBAUTHN_RP_ID` / `WEBAUTHN_RP_ORIGIN`) and registers its own types in the
 application; it starts no background task. Every route of the module is behind the JWT gate.
 
+- **Groups**: `GET /api/v1/groups/` answers the caller's own groups, whatever their role; `GET /api/v1/admin/groups/`
+  (MAIR-1508) lists every group of the platform and is refused (`403`) to anyone but an administrator, the mayor
+  included. An administrator then manages any group through `/api/v1/groups/{group_id}/…` without being a member
+  (`read_all` / `update_all` on `groups`).
 - **Session check**: every module trusts the lib's `JwtMiddleware`, which reads the state of the
   session in Redis and asks the database only when Redis has no answer (key missing or Redis down).
   The server does not wrap Core's former `session_guard` (a database check on every request); the
