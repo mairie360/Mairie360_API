@@ -4,6 +4,7 @@
 use crate::common::fake_resend::{account_emails, sent_to};
 use core_api::emails::PasskeyChange;
 use serde_json::{json, Value};
+use serial_test::serial;
 
 const MARKUP: &str = r#"<a href="https://evil.example">x</a>"#;
 const PLAIN: &str = r#"a href="https://evil.example"x/a"#;
@@ -20,7 +21,9 @@ fn variables_sent_to(to: &str) -> Value {
     variables
 }
 
+// Another test makes the shared fake Resend refuse every e-mail.
 #[tokio::test]
+#[serial(fake_resend)]
 async fn mair_1509_a_passkey_e_mail_carries_no_markup_from_its_label_or_device() {
     let to = "mair-1509-passkey@example.invalid";
     account_emails()
@@ -42,7 +45,9 @@ async fn mair_1509_a_passkey_e_mail_carries_no_markup_from_its_label_or_device()
     assert_eq!(variables["USER_FIRST_NAME"], json!("Zoé & \"Léa\""));
 }
 
+// Another test makes the shared fake Resend refuse every e-mail.
 #[tokio::test]
+#[serial(fake_resend)]
 async fn mair_1509_an_invitation_carries_no_markup_and_keeps_its_link() {
     let to = "mair-1509-invitation@example.invalid";
     account_emails()
