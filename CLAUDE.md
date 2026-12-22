@@ -209,6 +209,9 @@ missed.
   `MAX_ATTEMPTS` times, then left `failed`. It needs `APP_PUBLIC_URL` (base of the links, the front)
   and the Resend configuration; without them it does not start and says so. The templates must be
   published in Resend before a deployment. `NOTIFICATION_EMAIL_INTERVAL_SECONDS` (default 30).
+  Resend inserts the variables unescaped in the HTML: `<` and `>` are removed from every one of them
+  when they are handed to Resend (`NotificationEmail::variables()`, and `AccountEmails::send` for the
+  e-mails of Core), never escaped, `SUMMARY` being the subject too (MAIR-1509).
 - **Purge**: every hour, `fn_purge_notifications()` deletes the read ones and those past 90 days.
 - Tests: `crates/notification/tests/notifications.rs` (emit, routes, stream, two pods, e-mails,
   purge, sign-in alerts) and `tests/mair_1396_notification_types.rs` (one notification per type
