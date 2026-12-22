@@ -17,6 +17,7 @@ mod mair_1313_user_me_is_admin;
 mod mair_1418_atp_gaps;
 mod mair_1478_delete_referenced_group;
 mod mair_1508_admin_lists_every_group;
+mod mair_1509_emails_without_markup;
 mod mair_534_negative_cases;
 mod mair_584_admin_user_sessions;
 mod mair_696_email_change;

@@ -34115,6 +34115,216 @@
       ]
     },
     {
+      "name": "Notification e-mails without HTML (MAIR-1509)",
+      "item": [
+        {
+          "name": "MAIR-1509 The Admin invites the agent to an event whose title holds HTML",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_admin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                ""
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"<a href=\\\"https://evil.example\\\">Conseil & budget d'été</a>\",\n  \"description\": \"Point sur le chantier de l'école\",\n  \"events_start_time\": \"2026-10-07T08:00:00Z\",\n  \"events_end_time\": \"2026-10-07T09:00:00Z\",\n  \"location\": \"Salle du conseil\",\n  \"members\": [\n    2\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('mair_1509_event_id', pm.response.json().event_id);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "MAIR-1509 The agent is e-mailed the invitation without its HTML",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_agent}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/?limit=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                ""
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const eventId = Number(pm.collectionVariables.get('mair_1509_event_id'));",
+                  "pm.test('The notification keeps the title as typed', () => {",
+                  "    const invitation = pm.response.json().items.find((n) => n.target.kind === 'event' && n.target.id === eventId);",
+                  "    pm.expect(invitation, 'the invitation').to.be.an('object');",
+                  "    pm.expect(invitation.target.title).to.eql('<a href=\"https://evil.example\">Conseil & budget d\\'été</a>');",
+                  "});",
+                  "// The mailer runs every 30 seconds (NOTIFICATION_EMAIL_INTERVAL_SECONDS): ask the fake Resend's journal until it did.",
+                  "const findEmail = (attempts) => pm.sendRequest({",
+                  "    url: `${pm.environment.get('fakeResendUrl')}/__admin/requests/find`,",
+                  "    method: 'POST',",
+                  "    header: { 'Content-Type': 'application/json' },",
+                  "    body: { mode: 'raw', raw: JSON.stringify({ method: 'POST', url: '/emails', bodyPatterns: [{ matchesJsonPath: \"$.template[?(@.id == 'notification-event-invited')]\" }] }) },",
+                  "}, (err, res) => {",
+                  "    const emails = err ? [] : res.json().requests.map((request) => JSON.parse(request.body).template.variables);",
+                  "    const email = emails.find((variables) => variables.LINK.endsWith(`&event=${eventId}`));",
+                  "    if (!email && attempts > 1) {",
+                  "        setTimeout(() => findEmail(attempts - 1), 2000);",
+                  "        return;",
+                  "    }",
+                  "    pm.test('MAIR-1509 The e-mail holds the title without < nor >, its & and accents as typed', () => {",
+                  "        pm.expect(err).to.not.be.ok;",
+                  "        pm.expect(email, 'the e-mail of the invitation').to.be.an('object');",
+                  "        pm.expect(email.TITLE).to.eql('a href=\"https://evil.example\"Conseil & budget d\\'été/a');",
+                  "        pm.expect(email.SUMMARY).to.include(`« ${email.TITLE} »`);",
+                  "        pm.expect(JSON.stringify(email)).to.not.match(/[<>]/);",
+                  "    });",
+                  "    pm.test('MAIR-1509 The link still opens the event', () => {",
+                  "        pm.expect(email.LINK).to.eql(`http://localhost:5000/calendrier?date=2026-10-07&event=${eventId}`);",
+                  "    });",
+                  "});",
+                  "findEmail(30);"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "MAIR-1509 The agent empties the bell",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_agent}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () {",
+                  "    pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "MAIR-1509 The Admin deletes the event",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{jwt_admin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/events/{{mair_1509_event_id}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "events",
+                "{{mair_1509_event_id}}",
+                ""
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 204\", function () {",
+                  "    pm.response.to.have.status(204);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
       "name": "Global search over every module (MAIR-1233)",
       "description": "`GET /api/v1/search` merges the search of each module (their own journeys are in the module folders).",
       "item": [

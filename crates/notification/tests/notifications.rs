@@ -8,6 +8,7 @@ use actix_web::http::StatusCode;
 use actix_web::{test, web, App};
 use futures_util::{SinkExt as _, StreamExt as _};
 use mairie360_api_lib::database::db_interface::Database;
+use mairie360_api_lib::email::EmailTemplate;
 use mairie360_api_lib::redis::redis_interface::Redis;
 use mairie360_api_lib::security::JwtMiddleware;
 use mairie360_api_lib::smart_db::SmartDatabase;
@@ -614,6 +615,43 @@ async fn mair_1397_immediate_mode_sends_one_e_mail_per_notification() {
         send_due(&f.smart_db, &mailer(), outbox.as_ref()).await,
         0,
         "sent once"
+    );
+}
+
+#[actix_web::test]
+async fn mair_1509_a_stored_title_and_a_name_holding_markup_reach_the_mailer_as_text() {
+    let f = fixture().await;
+    let (agent, actor) = (f.user("Nina").await, f.user("Omar").await);
+    f.sql(&format!(
+        "UPDATE users SET first_name = '<b>Omar</b>' WHERE id = {actor}"
+    ))
+    .await;
+    f.seed(&NotificationInput::task_assigned(
+        agent,
+        actor,
+        3,
+        9,
+        "<a href=\"https://evil.example\">Budget & co</a>",
+    ))
+    .await;
+    let outbox = Arc::new(Outbox::default());
+
+    assert_eq!(send_due(&f.smart_db, &mailer(), outbox.as_ref()).await, 1);
+    let sent = outbox.sent.lock().unwrap().clone();
+    let variables = EmailTemplate::variables(&sent[0].1);
+    assert_eq!(
+        variables["TITLE"],
+        json!("a href=\"https://evil.example\"Budget & co/a")
+    );
+    assert!(variables["ACTOR_NAME"]
+        .as_str()
+        .unwrap()
+        .starts_with("bOmar/b"));
+    let summary = variables["SUMMARY"].as_str().unwrap();
+    assert!(!summary.contains(['<', '>']), "{summary}");
+    assert_eq!(
+        variables["LINK"],
+        json!("https://app.example.fr/projets?project=3&task=9")
     );
 }
 

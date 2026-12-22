@@ -41,6 +41,7 @@ pub const EMAIL_INTERVAL: &str = "NOTIFICATION_EMAIL_INTERVAL_SECONDS";
 #[derive(Debug, Clone, PartialEq)]
 pub struct NotificationEmail {
     pub alias: &'static str,
+    /// The values as read. What is sent is [`EmailTemplate::variables`], which removes the markup.
     pub variables: HashMap<String, Value>,
 }
 
@@ -49,8 +50,18 @@ impl EmailTemplate for NotificationEmail {
         self.alias
     }
 
+    /// The variables as sent, without `<` nor `>` (MAIR-1509): Resend inserts them as they are in
+    /// the HTML, and titles and names are typed by users. Done here, on everything the mailer reads,
+    /// so that a new variable cannot skip it. The characters are removed, not escaped: `SUMMARY` is
+    /// also the subject, which would show the entities. The links never hold them.
     fn variables(&self) -> HashMap<String, Value> {
-        self.variables.clone()
+        let mut variables = self.variables.clone();
+        for value in variables.values_mut() {
+            if let Value::String(text) = value {
+                text.retain(|c| !matches!(c, '<' | '>'));
+            }
+        }
+        variables
     }
 }
 
@@ -398,6 +409,90 @@ mod tests {
         assert!(mailer
             .single(&queued("login_alert", json!({ "kind": "session" })))
             .is_none());
+    }
+
+    const LINK_MARKUP: &str = r#"<a href="https://evil.example">x</a>"#;
+
+    /// Every text variable the e-mail service receives, `LINK` included.
+    fn assert_no_markup(email: &NotificationEmail) {
+        for (name, value) in EmailTemplate::variables(email) {
+            let text = value.to_string();
+            assert!(!text.contains(['<', '>']), "{name}: {text}");
+        }
+    }
+
+    #[test]
+    fn mair_1509_a_single_e_mail_carries_no_markup_from_a_title_or_a_name() {
+        let mairie = format!("Mairie {LINK_MARKUP}");
+        let mailer = Mailer::new("https://app.example.fr", Some(mairie)).unwrap();
+        let mut item = queued(
+            "task_assigned",
+            json!({ "kind": "task", "id": 9, "project_id": 3, "title": LINK_MARKUP }),
+        );
+        item.first_name = LINK_MARKUP.into();
+        item.actor.as_mut().unwrap().last_name = LINK_MARKUP.into();
+        let email = mailer.single(&item).unwrap();
+        assert_no_markup(&email);
+
+        let plain = r#"a href="https://evil.example"x/a"#;
+        let sent = EmailTemplate::variables(&email);
+        assert_eq!(sent["TITLE"], json!(plain));
+        assert_eq!(sent["USER_FIRST_NAME"], json!(plain));
+        assert_eq!(sent["ACTOR_NAME"], json!(format!("Marie {plain}")));
+        assert_eq!(sent["MAIRIE_NAME"], json!(format!("Mairie {plain}")));
+        assert_eq!(
+            sent["SUMMARY"],
+            json!(format!("Marie {plain} vous a assigné la tâche « {plain} »"))
+        );
+        assert_eq!(
+            sent["LINK"],
+            json!("https://app.example.fr/projets?project=3&task=9")
+        );
+    }
+
+    #[test]
+    fn mair_1509_a_digest_carries_no_markup_and_keeps_its_links() {
+        let mailer = Mailer::new("https://app.example.fr", None).unwrap();
+        let email = mailer
+            .digest(&[
+                queued(
+                    "training_reminder",
+                    json!({ "kind": "course", "id": 11, "title": LINK_MARKUP }),
+                ),
+                queued(
+                    "mention",
+                    json!({ "kind": "message", "id": 118, "chat_id": 5, "title": LINK_MARKUP }),
+                ),
+            ])
+            .unwrap();
+        assert_no_markup(&email);
+        let sent = EmailTemplate::variables(&email);
+        assert_eq!(sent["COUNT"], json!(2));
+        let items = sent["ITEMS"].as_str().unwrap();
+        assert_eq!(items.lines().count(), 2);
+        assert!(items.contains(" : https://app.example.fr/e-learning?course=11"));
+        assert!(items.contains(" : https://app.example.fr/messagerie?conversation=5&message=118"));
+        assert_eq!(sent["LINK"], json!("https://app.example.fr/"));
+    }
+
+    #[test]
+    fn mair_1509_ampersands_accents_and_quotes_are_sent_as_typed() {
+        let title = r#"Été & "budget" : l'école d’Évreux"#;
+        let mailer = Mailer::new("https://app.example.fr", None).unwrap();
+        let item = queued(
+            "event_invited",
+            json!({ "kind": "event", "id": 7, "date": "2026-12-18", "title": title }),
+        );
+        let sent = EmailTemplate::variables(&mailer.single(&item).unwrap());
+        assert_eq!(sent["TITLE"], json!(title));
+        assert_eq!(
+            sent["SUMMARY"],
+            json!(format!(
+                "Marie Dupont vous a invité à l’événement « {title} »"
+            ))
+        );
+        let digest = EmailTemplate::variables(&mailer.digest(&[item]).unwrap());
+        assert!(digest["ITEMS"].as_str().unwrap().contains(title));
     }
 
     #[test]
