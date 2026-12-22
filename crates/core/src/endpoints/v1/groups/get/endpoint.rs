@@ -57,7 +57,8 @@ async fn trigger_get_groups(
     path = "",
     summary = "List one's groups",
     description = "Returns the groups the JWT's user is a member of, as owner or participant, \
-                   sorted by name. No endpoint lists every group of the platform.\n\n\
+                   sorted by name, whatever their role: an administrator lists every group of \
+                   the platform with `GET /api/v1/admin/groups/`.\n\n\
                    Paginated (MAIR-425): `limit` groups (100 by default, 500 at most) from \
                    `offset`; a page shorter than `limit` is the last one. The list is empty when \
                    the user belongs to no group.",
