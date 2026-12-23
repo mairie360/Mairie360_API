@@ -9449,6 +9449,63 @@
               }
             },
             {
+              "name": "MAIR-1513 The Admin reads who each task is assigned to",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{jwt_admin}}",
+                    "type": "text"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/tasks/?limit=500",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "tasks",
+                    ""
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "500"
+                    }
+                  ]
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Status is 200\", function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});",
+                      "pm.test(\"The task of the agent gives their name (MAIR-1513)\", function () {",
+                      "    const task = pm.response.json().tasks.find(t => t.id === Number(pm.environment.get(\"task_id\")));",
+                      "    pm.expect(task, 'task').to.exist;",
+                      "    pm.expect(task.assigned_to).to.eql(Number(pm.environment.get(\"agent_user_id\")));",
+                      "    pm.expect(task.assigned_to_name).to.eql(\"Test User\");",
+                      "    pm.expect(JSON.stringify(task), 'no e-mail').to.not.include('@');",
+                      "});",
+                      "pm.test(\"A task nobody is assigned to has an explicit null (MAIR-1513)\", function () {",
+                      "    const task = pm.response.json().tasks.find(t => t.id === Number(pm.environment.get(\"unassigned_task_id\")));",
+                      "    pm.expect(task, 'task').to.exist;",
+                      "    pm.expect(task).to.include({ assigned_to: null, assigned_to_name: null });",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "response": []
+            },
+            {
               "name": "An agent not assigned to the task cannot read its collaboration",
               "event": [
                 {

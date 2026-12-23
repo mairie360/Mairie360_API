@@ -50,7 +50,8 @@ macro_rules! matched_tasks_sql {
     };
 }
 
-/// `total` and the requested page of the `$matched` CTE, as one JSON document.
+/// `total` and the requested page of the `$matched` CTE, as one JSON document. The names (status,
+/// assignee) are read for the rows of the page only.
 macro_rules! tasks_page_sql {
     ($matched:literal) => {
         concat!(
@@ -62,7 +63,10 @@ macro_rules! tasks_page_sql {
                     SELECT pg.id, pg.title, pg.description, pg.status, pg.status_id, \
                            (SELECT name FROM project_task_statuses ps WHERE ps.id = pg.status_id) AS status_name, \
                            pg.priority, pg.created_at, \
-                           pg.assigned_to, pg.due_date AT TIME ZONE 'UTC' AS due_date, \
+                           pg.assigned_to, \
+                           (SELECT NULLIF(concat_ws(' ', u.first_name, u.last_name), '') \
+                            FROM users u WHERE u.id = pg.assigned_to) AS assigned_to_name, \
+                           pg.due_date AT TIME ZONE 'UTC' AS due_date, \
                            pg.start_date AT TIME ZONE 'UTC' AS start_date, \
                            pg.archived_at AT TIME ZONE 'UTC' AS archived_at, pg.custom_fields, \
                            pg.project_id, pg.project_name, \
@@ -160,11 +164,14 @@ impl ApiRequestDto for GetVisibleTasksQueryView {
     }
 }
 
-/// A task of the cross-project list: the task and its project.
+/// A task of the cross-project list: the task, the name of its assignee and its project.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VisibleTaskRow {
     #[serde(flatten)]
     pub task: Task,
+    /// Display name of the assigned user (MAIR-1513), `None` when the task is assigned to nobody.
+    #[serde(default)]
+    pub assigned_to_name: Option<String>,
     pub project_id: i32,
     pub project_name: String,
 }
