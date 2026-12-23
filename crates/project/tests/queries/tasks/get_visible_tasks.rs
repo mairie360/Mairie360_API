@@ -15,7 +15,7 @@ use project_api::database::tasks::get_visible_tasks::view::{
 };
 use project_api::database::users::add_user_to_project::view::AddUserToProjectQueryView;
 
-use crate::common::fixtures::{create_group, create_user, fixture, set_task_status};
+use crate::common::fixtures::{archive_user, create_group, create_user, fixture, set_task_status};
 use crate::common::{fixtures_db, get_smart_db};
 
 async fn project(db: &SmartDatabase, title: &str, owner: u64) -> u64 {
@@ -211,6 +211,70 @@ async fn test_visible_tasks_follow_project_visibility() {
         let all = list(&db, viewer, TaskFilters::default()).await;
         assert_eq!(ids(&all).contains(&secret), expected, "viewer {viewer}");
     }
+}
+
+/// MAIR-1513: each task gives the display name of its assignee, `None` when it is assigned to nobody.
+/// Archiving the assignee unassigns the task; a task still pointing to an anonymized account gives
+/// the neutral name of that account, never the erased identity.
+#[tokio::test]
+async fn mair_1513_a_visible_task_names_its_assignee() {
+    let db = get_smart_db().await;
+    let owner = create_user("Owner", None).await;
+    let agent = create_user("Agent", None).await;
+    let project_id = project(&db, "Assignees", owner).await;
+    db.execute(AddUserToProjectQueryView::new(project_id, agent))
+        .await
+        .unwrap();
+    let named = task(&db, project_id, "Named", Some(day(1)), Some(agent)).await;
+    let nobody = task(&db, project_id, "Nobody", Some(day(2)), None).await;
+
+    let names = async || -> Vec<(u64, Option<i32>, Option<String>)> {
+        list(&db, owner, TaskFilters::default())
+            .await
+            .items
+            .into_iter()
+            .map(|row| {
+                (
+                    row.task.id() as u64,
+                    row.task.assigned_to(),
+                    row.assigned_to_name,
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        names().await,
+        vec![
+            (named, Some(agent as i32), Some("Agent Test".to_string())),
+            (nobody, None, None),
+        ]
+    );
+
+    archive_user(agent).await;
+    assert_eq!(
+        names().await,
+        vec![(named, None, None), (nobody, None, None)]
+    );
+
+    let fixtures = fixtures_db().await;
+    fixtures
+        .execute(fixture(format!("SELECT anonymize_user({agent})")))
+        .await
+        .unwrap();
+    fixtures
+        .execute(fixture(format!(
+            "UPDATE tasks SET assigned_to = {agent} WHERE id = {named}"
+        )))
+        .await
+        .unwrap();
+    assert_eq!(
+        names().await[0],
+        (
+            named,
+            Some(agent as i32),
+            Some("Anonymized User".to_string())
+        )
+    );
 }
 
 /// `total` counts every match while the page holds `limit` tasks from `offset`, in order.

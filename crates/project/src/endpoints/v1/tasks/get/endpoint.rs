@@ -58,7 +58,9 @@ async fn trigger_get_tasks(
     description = "Returns one page of the tasks of every project visible to the user of the JWT \
                    (the projects of `GET /api/v1/projects/`: Admin and Maire see every project, a \
                    Responsable also the projects of their groups' members, anyone else the projects \
-                   they own or are a member of), each with the id and name of its project. One \
+                   they own or are a member of), each with the id and name of its project and of \
+                   its assignee (`assigned_to`, `assigned_to_name`, both `null` when the task is \
+                   assigned to nobody). One \
                    call gives a dashboard the pending tasks of a user (`assigned_to` = their id, \
                    optionally `due_before`) instead of reading the detail of each project \
                    (MAIR-524).\n\n\
@@ -85,14 +87,14 @@ async fn trigger_get_tasks(
                         "description": "Public meeting to organise before 15 October",
                         "status": "InProgress", "priority": "High",
                         "due_date": "2026-10-15T00:00:00Z", "start_date": "2026-10-01T00:00:00Z", "archived_at": null,
-                        "assigned_to": 42, "fields": [],
+                        "assigned_to": 42, "assigned_to_name": "Marie Dupont", "fields": [],
                         "project_id": 12, "project_name": "Renovation of the market square"
                     },
                     {
                         "id": 93, "title": "Digitise the 1950 registers", "description": "",
                         "status": "Todo", "priority": "Medium",
                         "due_date": null, "start_date": null, "archived_at": null,
-                        "assigned_to": 42, "fields": [],
+                        "assigned_to": 42, "assigned_to_name": "Marie Dupont", "fields": [],
                         "project_id": 18, "project_name": "Digitisation of the civil registry"
                     }
                 ],

@@ -113,6 +113,39 @@ async fn archived_tasks_are_only_listed_when_completed_is_asked() {
     assert!(completed["tasks"][0]["archived_at"].is_string());
 }
 
+/// MAIR-1513: a manager reading the task of someone else gets the name of its assignee (id and
+/// display name only), and an explicit `null` for a task assigned to nobody.
+#[actix_web::test]
+async fn mair_1513_a_manager_reads_who_each_task_is_assigned_to() {
+    let ctx = TestContext::new().await;
+    let app = init_app!(ctx);
+    let s = scenario(&ctx, &app).await;
+    let tasks = format!("/api/v1/projects/{}/tasks/", s.project_id);
+    let mut created = Vec::new();
+    for assignee in [json!(s.assignee), json!(null)] {
+        let body = json!({ "name": "Who does it", "fields": [], "assigned_to": assignee });
+        let answer = json(&app, post(&tasks, s.manager, body)).await;
+        created.push(answer["task_id"].as_u64().unwrap());
+    }
+
+    let maire = ctx.user("Maire", Some("Maire")).await;
+    for viewer in [s.manager, maire] {
+        let page = json(&app, get("/api/v1/tasks/?limit=500", viewer)).await;
+        let task = |id: u64| {
+            let tasks = page["tasks"].as_array().unwrap();
+            tasks.iter().find(|task| task["id"] == id).unwrap().clone()
+        };
+        let named = task(created[0]);
+        assert_eq!(named["assigned_to"], s.assignee, "viewer {viewer}");
+        assert_eq!(named["assigned_to_name"], "Assignee Test", "viewer {viewer}");
+        assert!(!named.to_string().contains('@'), "no e-mail: {named}");
+        let nobody = task(created[1]);
+        let fields = nobody.as_object().unwrap();
+        assert_eq!(fields.get("assigned_to"), Some(&Value::Null));
+        assert_eq!(fields.get("assigned_to_name"), Some(&Value::Null));
+    }
+}
+
 /// Admin and Maire see the tasks of every project; a plain agent only those of their projects.
 #[actix_web::test]
 async fn admin_and_maire_see_the_tasks_of_every_project() {

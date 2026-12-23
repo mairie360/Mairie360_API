@@ -120,6 +120,10 @@ pub struct TaskListItemView {
     /// Core API id of the assigned agent, or `null` if the task is assigned to nobody.
     #[schema(example = 42)]
     pub assigned_to: Option<u64>,
+    /// Display name (first name and last name) of the assigned agent (MAIR-1513), or `null` if the
+    /// task is assigned to nobody. Archiving an account unassigns its tasks.
+    #[schema(example = "Marie Dupont")]
+    pub assigned_to_name: Option<String>,
     /// Custom fields of the task. Empty if it has none.
     pub fields: Vec<DynamicTaskField>,
     /// Id of the task's project, to use in `/api/v1/projects/{project_id}/`.
@@ -145,6 +149,7 @@ impl From<VisibleTaskRow> for TaskListItemView {
             start_date: task.start_date(),
             archived_at: task.archived_at(),
             assigned_to: task.assigned_to().map(id_from_sql),
+            assigned_to_name: row.assigned_to_name,
             fields: task.fields(),
             project_id: id_from_sql(row.project_id),
             project_name: row.project_name,
