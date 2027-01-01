@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 actix-web = "4"
-actix-ws = "0.4"
+actix-ws = "0.5"
 dashmap = "6.2.1"
 futures-util = "0.3"
 mairie360_api_lib = { version = "7.4.1", features = ["otel", "tracing-actix"] }
